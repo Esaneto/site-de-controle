@@ -15,7 +15,7 @@
   for(const r of d.routes){
    if(!Array.isArray(r.regionIds)||!Array.isArray(r.regionNames)||!Array.isArray(r.events)||!shifts.has(r.shiftId)||!statuses.has(r.status)||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||r.driverId&&!drivers.has(r.driverId))throw Error('Rota inválida: '+(r.code||r.id));
    if(r.code&&r.status!=='cancelled'){const k=r.date+'|'+r.shiftId+'|'+norm(r.code);if(codes.has(k))throw Error('Rota duplicada: '+r.code);codes.add(k)}
-   if(r.driverId&&!terminal(r.status)){const dr=d.drivers.find(x=>x.id===r.driverId),p=plate(r.plate??dr.plate);if(active.has(r.driverId))throw Error('Motorista em duas rotas ativas: '+dr.name);if(off.has(r.driverId+'|'+r.date))throw Error('Motorista de folga: '+dr.name);if(!dr.active)throw Error('Motorista inativo: '+dr.name);if(p&&plates.has(p))throw Error('Placa em duas rotas ativas: '+p.toUpperCase());active.add(r.driverId);if(p)plates.add(p)}
+   if(r.driverId&&!terminal(r.status)){const dr=d.drivers.find(x=>x.id===r.driverId),p=plate(r.plate??dr.plate);if(active.has(r.driverId))throw Error('Motorista em duas rotas ativas: '+dr.name);if(off.has(r.driverId+'|'+r.date))throw Error('Motorista de folga: '+dr.name);if(!dr.active)throw Error('Motorista inativo: '+dr.name);if(dr.blocked)throw Error('Veículo bloqueado de '+dr.name);if(p!==plate(dr.plate))throw Error('Veículo alterado durante atribuição: '+dr.name);if(p&&plates.has(p))throw Error('Placa em duas rotas ativas: '+p.toUpperCase());active.add(r.driverId);if(p)plates.add(p)}
   }
   for(const s of d.statuses)if(!/^#[a-f0-9]{6}$/i.test(s.color))throw Error('Cor inválida.');
   return true;
