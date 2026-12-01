@@ -7,3 +7,15 @@ test('mesmo registro divergente exige escolha',()=>{const b=base(),l=base(),n=ba
 test('bloqueia atribuições simultâneas e libera após RTS',()=>{const b=base(),l=base(),n=base();l.routes=[r('H1')];n.routes=[r('H2','d','pm1')];const m=C.merge(b,l,n);assert.throws(()=>C.validate(m.state),/duas rotas/);m.state.routes[0].status='rts';assert.equal(C.validate(m.state),true)});
 test('placa compartilhada e folga não podem ser duplicadas',()=>{const d=base();d.routes=[r('H1'),r('H2','e')];assert.throws(()=>C.validate(d),/Placa/);d.routes.pop();d.folgas=[{id:'f',driverId:'d',date:'2026-12-01'}];assert.throws(()=>C.validate(d),/folga/)});
 test('planejamento sintético: cluster, cidades, modal',()=>{const a=C.parsePlan(['H10 Cluster 15/18 VAN Bairro Centro','H25 Campos dos Goytacazes / Quissamã UTILITÁRIO','H3 Cluster 18 VUC'],base().regions);assert.equal(a.length,3);assert.deepEqual(a[0].regionIds,['g15','g18']);assert.deepEqual(a[1].regionIds,['g1','g16']);assert.equal(a[0].modal,'VAN')});
+
+test('PDF real sintético: extração da tabela pelo PDF.js',async()=>{
+ const lib=await import('pdfjs-dist/legacy/build/pdf.mjs');
+ const cells=[['ROTA','CLUSTER','CIDADE','BAIRROS','MODAL'],['H10','15/18','Macae','Campos','VAN'],['H25','1/16','Campos','Centro','VUC PP']];
+ const xs=[35,110,220,335,445];
+ const stream=cells.map((row,i)=>row.map((v,j)=>'BT /F1 10 Tf 1 0 0 1 '+xs[j]+' '+(740-i*25)+' Tm ('+v+') Tj ET').join('\n')).join('\n')+'\n';
+ const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '+Buffer.byteLength(stream)+' >>\nstream\n'+stream+'endstream'];
+ let data='%PDF-1.4\n',offsets=[0];for(let i=0;i<objs.length;i++){offsets.push(Buffer.byteLength(data));data+=(i+1)+' 0 obj\n'+objs[i]+'\nendobj\n'}const xref=Buffer.byteLength(data);data+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n'+offsets.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
+ const doc=await lib.getDocument({data:new Uint8Array(Buffer.from(data)),isEvalSupported:false,disableFontFace:true,useSystemFonts:true}).promise;
+ try{const page=await doc.getPage(1),lines=C.rowsFromTextItems((await page.getTextContent()).items),routes=C.parsePlan(lines,base().regions);assert.equal(routes.length,2,JSON.stringify(lines));assert.deepEqual(routes[0].regionIds,['g15','g18']);assert.equal(routes[0].modal,'VAN');assert.deepEqual(routes[1].regionIds,['g1','g16']);assert.equal(routes[1].modal,'VUC PP')}finally{await doc.destroy()}
+});
+test('rejeita veículo bloqueado e placa alterada durante atribuição',()=>{const d=base();d.routes=[r('H1')];d.drivers[0].blocked=true;assert.throws(()=>C.validate(d),/bloqueado/);d.drivers[0].blocked=false;d.drivers[0].plate='DEF4567';assert.throws(()=>C.validate(d),/alterado/)});
