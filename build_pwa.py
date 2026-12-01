@@ -1,6 +1,6 @@
 import pathlib, shutil, struct, zlib
 out=pathlib.Path('public');out.mkdir(exist_ok=True)
-for name in ['index.html','manifest.webmanifest','sw.js','icon.svg']:
+for name in ['index.html','manifest.webmanifest','icon.svg','sync-core.js','v2.js']:
     shutil.copyfile(name,out/name)
 def png(n):
     def px(x,y):
@@ -15,3 +15,21 @@ def png(n):
     return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',n,n,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw,9))+chunk(b'IEND',b'')
 for n in [192,512]:
     (out/f'icon-{n}.png').write_bytes(png(n))
+
+# PDF.js is bundled, never fetched from a third-party CDN on the device.
+import hashlib, json
+pdfroot=pathlib.Path('node_modules/pdfjs-dist')
+pdfout=out/'pdfjs';pdfout.mkdir(exist_ok=True)
+for name in ['pdf.min.mjs','pdf.worker.min.mjs']:
+    shutil.copyfile(pdfroot/'legacy'/'build'/name,pdfout/name)
+for folder in ['cmaps','standard_fonts','wasm']:
+    if (pdfroot/folder).is_dir():
+        shutil.copytree(pdfroot/folder,pdfout/folder,dirs_exist_ok=True)
+paths=sorted(p.relative_to(out).as_posix() for p in out.rglob('*') if p.is_file() and p.name!='sw.js')
+digest=hashlib.sha256()
+for p in paths:
+    digest.update(p.encode());digest.update((out/p).read_bytes())
+cache='decargo-shell-v2-'+digest.hexdigest()[:12]
+template=pathlib.Path('sw.js').read_text()
+(out/'sw.js').write_text(template.replace('__CACHE__',json.dumps(cache)).replace('__ASSETS__',json.dumps(['./']+['./'+p for p in paths])))
+print('DECARGO PWA built:',cache,len(paths),'assets')
