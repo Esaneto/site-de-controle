@@ -1,4 +1,5 @@
-import pathlib, shutil, struct, zlib
+import pathlib, shutil, struct, zlib, sys, subprocess
+subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--target', '.pdfdeps', 'PyMuPDF==1.26.7'], check=True)
 out=pathlib.Path('public');out.mkdir(exist_ok=True)
 for name in ['index.html','manifest.webmanifest','icon.svg','sync-core.js','v2.js']:
     shutil.copyfile(name,out/name)
@@ -25,6 +26,13 @@ for name in ['pdf.min.mjs','pdf.worker.min.mjs']:
 for folder in ['cmaps','standard_fonts','wasm']:
     if (pdfroot/folder).is_dir():
         shutil.copytree(pdfroot/folder,pdfout/folder,dirs_exist_ok=True)
+# Inline the two app scripts so a cached HTML document never mixes versions.
+index=out/'index.html'
+html=index.read_text()
+for name in ['sync-core.js','v2.js']:
+    script=(out/name).read_text().replace('</script','<\\/script')
+    html=html.replace('<script src="'+name+'"></script>','<script>\n'+script+'\n</script>')
+index.write_text(html)
 paths=sorted(p.relative_to(out).as_posix() for p in out.rglob('*') if p.is_file() and p.name!='sw.js')
 digest=hashlib.sha256()
 for p in paths:
