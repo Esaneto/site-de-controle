@@ -142,5 +142,15 @@ function parseScalePages(pages,regions){
  }
  return {rows,layout:'escala',date,warnings};
 }
- return {validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,scaleRegions,matchScaleDriver,rowsFromTextItems,terminal,collections};
+function auditChanges(before,after){
+ const list=[],types={drivers:'Motorista',modals:'Modal',helpers:'Ajudante',regions:'Região',shifts:'Ciclo',statuses:'Status',routes:'Rota',folgas:'Folga',settings:'Configuração'};
+ const sanitize=x=>{if(x===undefined)return null;return clone(x)};
+ const fields=(a,b)=>[...new Set([...Object.keys(a||{}),...Object.keys(b||{})])].filter(k=>!['updatedAt','events'].includes(k)&&!equal(a?.[k],b?.[k]));
+ const name=(k,x,id)=>k==='routes'?(x?.code||'Vaga')+' · '+(x?.shiftName||x?.shiftId||'')+' · '+(x?.date||''):k==='folgas'?(after?.drivers?.find(d=>d.id===x?.driverId)?.name||before?.drivers?.find(d=>d.id===x?.driverId)?.name||x?.driverId||'Driver')+' · '+(x?.date||''):x?.name||id;
+ for(const k of collections){const a=new Map((before?.[k]||[]).map(x=>[x.id,x])),b=new Map((after?.[k]||[]).map(x=>[x.id,x]));for(const id of new Set([...a.keys(),...b.keys()])){const x=a.get(id),y=b.get(id),changed=fields(x,y);const eventChanged=!equal(x?.events,y?.events);if(!x||!y||changed.length||eventChanged)list.push({entity:k,id,label:types[k]+' · '+name(k,y||x,id),action:!x?'Criação':!y?'Exclusão':'Alteração',fields:changed.length?changed:eventChanged?['events']:[],before:sanitize(x),after:sanitize(y)})}}
+ for(const k of new Set([...Object.keys(before?.settings||{}),...Object.keys(after?.settings||{})]))if(!equal(before?.settings?.[k],after?.settings?.[k]))list.push({entity:'settings',id:k,label:'Configuração · '+k,action:'Alteração',fields:[k],before:sanitize(before?.settings?.[k]),after:sanitize(after?.settings?.[k])});
+ if(!equal(before?.backupLog,after?.backupLog)&&after?.backupLog?.length>(before?.backupLog?.length||0))list.push({entity:'backup',id:'backup',label:'Importação de backup',action:'Importação',fields:[],before:null,after:sanitize(after.backupLog.slice(before?.backupLog?.length||0))});
+ return list;
+}
+ return {auditChanges,validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,scaleRegions,matchScaleDriver,rowsFromTextItems,terminal,collections};
 });
