@@ -100,7 +100,7 @@ async function readPlanPDF(f){
   parsed=SyncCore.parseDecargoPages(pages,db.regions);if(!parsed.rows.length){const scale=SyncCore.parseScalePages(pages,db.regions);if(scale.rows.length)parsed=scale}
  }catch(e){localError=e.message||'Leitura local indisponível.'}finally{if(pdf)await pdf.destroy().catch(()=>{})}
  if(planContext!==ctx)return;
- const incomplete=p=>!p||!p.rows?.length||p.warnings?.length||p.rows.some(r=>!r.regionIds?.length||!r.modal);
+ const incomplete=p=>!p||!p.rows?.length||p.warnings?.length||p.rows.some(r=>!r.regionIds?.length||(!r.modal&&!r.driverName));
  // Use the independent, tested extractor when the device reader cannot recover the table.
  if(incomplete(parsed)&&navigator.onLine&&f.size<=10*1024*1024&&location.protocol!=='file:'){
   try{
@@ -121,7 +121,7 @@ async function readPlanPDF(f){
 }
 function loadParsedPlan(){
  const p=planContext.parsed,cycle=String(sh(planContext.shift)?.name||planContext.shift).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1');
- planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:planContext.codeMode==='original'?x.originalCode:x.code,originalCode:x.originalCode,newCode:x.code,regions:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
+ planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:planContext.codeMode==='original'?x.originalCode:x.code,originalCode:x.originalCode,newCode:x.code,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
  renderPlan();
 }
 function switchPlanCodeMode(mode){pullPlan();planContext.codeMode=mode;for(const r of planRows)if(r.newCode&&r.originalCode)r.code=mode==='original'?r.originalCode:r.newCode;renderPlan()}
@@ -154,7 +154,7 @@ function confirmScaleImport(){
   for(const r of chosen){
    const code=r.code.trim().toUpperCase();if(!code||seen.has(norm(code)))throw Error('Rota vazia ou repetida: '+code);seen.add(norm(code));
    const mapped=SyncCore.scaleRegions(r.regions,db.regions);if(!mapped.regionIds.length||mapped.unknown.length)throw Error(code+': confira as regiões.');
-   if(r.unknownRegions.length&&r.regions===r.regionText)throw Error(code+': confira as regiões não reconhecidas.');
+   
    const d=status==='vacant'?null:driver(r.driverId);if(status!=='vacant'&&!d)throw Error(code+': selecione o motorista cadastrado.');
    if(d&&used.has(d.id)&&!historical)throw Error('Motorista repetido na escala: '+d.name);if(d)used.add(d.id);
    let existing=db.routes.find(x=>x.date===ctx.date&&x.shiftId===ctx.shift&&x.status!=='cancelled'&&norm(x.code)===norm(code));
