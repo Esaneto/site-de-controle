@@ -51,5 +51,6 @@
  }
  return result.map(x=>({code:x.code,regionIds:x.clusters.length?x.clusters:x.cityIds,modal:x.modal,source:x.source.join(' ').slice(0,350)}));
 }
- return {validate,merge,clean,equal,parsePlan,terminal,collections};
+ function rowsFromTextItems(items){const ordered=items.filter(x=>x.str&&x.transform).sort((a,b)=>b.transform[5]-a.transform[5]||a.transform[4]-b.transform[4]),rows=[];for(const x of ordered){let r=rows.find(r=>Math.abs(r.y-x.transform[5])<2.6);if(!r){r={y:x.transform[5],items:[]};rows.push(r)}r.items.push(x)}return rows.map(r=>{r.items.sort((a,b)=>a.transform[4]-b.transform[4]);let last=null,txt='';for(const x of r.items){if(!String(x.str).trim())continue;txt+=(last&&x.transform[4]-(last.transform[4]+last.width)>12?' | ':last?' ':'')+x.str;last=x}return txt}).filter(x=>x.trim())}
+ return {validate,merge,clean,equal,parsePlan,rowsFromTextItems,terminal,collections};
 });
