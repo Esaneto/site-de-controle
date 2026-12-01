@@ -52,5 +52,42 @@
  return result.map(x=>({code:x.code,regionIds:x.clusters.length?x.clusters:x.cityIds,modal:x.modal,source:x.source.join(' ').slice(0,350)}));
 }
  function rowsFromTextItems(items){const ordered=items.filter(x=>x.str&&x.transform).sort((a,b)=>b.transform[5]-a.transform[5]||a.transform[4]-b.transform[4]),rows=[];for(const x of ordered){let r=rows.find(r=>Math.abs(r.y-x.transform[5])<2.6);if(!r){r={y:x.transform[5],items:[]};rows.push(r)}r.items.push(x)}return rows.map(r=>{r.items.sort((a,b)=>a.transform[4]-b.transform[4]);let last=null,txt='';for(const x of r.items){if(!String(x.str).trim())continue;txt+=(last&&x.transform[4]-(last.transform[4]+last.width)>12?' | ':last?' ':'')+x.str;last=x}return txt}).filter(x=>x.trim())}
- return {validate,merge,clean,equal,parsePlan,rowsFromTextItems,terminal,collections};
+function parseDecargoPages(pages,regions){
+ const known=new Set(regions.map(r=>r.id)),result=[],warnings=[];let detectedDate='',layout='';
+ const shifts='CPM|AM1|PM1|SD1|AM|PM|SD';
+ const originalRx=new RegExp('^('+shifts+')[_-]([A-Z]{1,4}\\d{1,4}[A-Z]?)$','i');
+ const newRx=new RegExp('^([A-Z]{1,4}\\d{1,4}[A-Z]?)[_-]('+shifts+')$','i');
+ const cycle=s=>({AM:'AM1',PM:'PM1',SD:'SD1'}[s.toUpperCase()]||s.toUpperCase());
+ const compact=s=>String(s||'').replace(/\u0000/g,'').replace(/\s+/g,'').toUpperCase();
+ const normalize=s=>String(s||'').replace(/\u0000/g,'').replace(/\s+/g,' ').trim().normalize('NFC');
+ for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
+  const p=pages[pageIndex],w=Number(p.width),h=Number(p.height);if(!(w>0&&h>0))continue;
+  const items=p.items.filter(i=>i.str&&i.transform&&normalize(i.str)).map(i=>({str:normalize(i.str),x:i.transform[4]/w,y:i.transform[5],width:(Number(i.width)||0)/w}));
+  const plain=items.map(i=>i.str).join(' '),dateMatch=plain.match(/\bData\s*:\s*(20\d{2}-\d{2}-\d{2})\b/i);if(dateMatch)detectedDate=dateMatch[1];
+  const old=items.map(i=>({...i,m:compact(i.str).match(originalRx)})).filter(i=>i.m&&i.x<.13);
+  const newer=items.map(i=>({...i,m:compact(i.str).match(newRx)})).filter(i=>i.m&&i.x<.24);
+  if(!old.length||!newer.length)continue;
+  const official=newer.filter(i=>i.x>.13).length>newer.length/2;
+  const kind=official?'oficial':'planejamento';if(layout&&layout!==kind)layout='misto';else if(!layout)layout=kind;
+  const cb=official?[.215,.284]:[.533,.568],mb=official?[.285,.391]:[.359,.440];
+  const rows=old.map(o=>{const n=newer.filter(n=>cycle(n.m[2])===cycle(o.m[1])&&Math.abs(n.y-o.y)<=Math.max(4,h*.012)).sort((a,b)=>Math.abs(a.y-o.y)-Math.abs(b.y-o.y))[0];return {o,n,y:o.y}}).filter(r=>r.n).sort((a,b)=>b.y-a.y);
+  if(rows.length!==old.length)warnings.push('Página '+(pageIndex+1)+': '+(old.length-rows.length)+' códigos sem correspondência na coluna de rota.');
+  for(let i=0;i<rows.length;i++){
+   const a=rows[i],above=i?(rows[i-1].y+a.y)/2:a.y+(rows.length>1?Math.min(18,(a.y-rows[i+1].y)/2):12),below=i+1<rows.length?(a.y+rows[i+1].y)/2:a.y-(i?Math.min(18,(rows[i-1].y-a.y)/2):12);
+   const inBand=x=>x.y<=above&&x.y>below;
+   const clusterItems=items.filter(x=>x.x>=cb[0]&&x.x<cb[1]&&inBand(x)&&Math.abs(x.y-a.y)<=Math.max(4,h*.012)&&/^[\d\s;,/+]+$/.test(x.str)).sort((a,b)=>b.y-a.y||a.x-b.x);
+   const clusterText=clusterItems.map(x=>x.str).join('').replace(/\s+/g,'');
+   const numbers=/^\d{1,2}(?:[;,/+]\d{1,2})*$/.test(clusterText)?clusterText.match(/\d+/g).map(Number):[];
+   const regionIds=[...new Set(numbers.map(n=>'g'+n).filter(id=>known.has(id)))];
+   const modalItems=items.filter(x=>x.x>=mb[0]&&x.x<mb[1]&&inBand(x)&&Math.abs(x.y-a.y)<=Math.max(10,h*.025)&&!/^(?:modal|ve[ií]culo)$/i.test(x.str)).sort((a,b)=>Math.abs(b.y-a.y)<.8?a.x-b.x:b.y-a.y);
+   const modal=normalize(modalItems.map(x=>x.str).join(' '));
+   const code=a.n.m[1].toUpperCase(),originalCode=a.o.m[2].toUpperCase(),sourceCycle=cycle(a.o.m[1]);
+   if(!regionIds.length||numbers.some(n=>!known.has('g'+n)))warnings.push(code+': confira o cluster/região.');
+   if(!modal)warnings.push(code+': confira o veículo indicado.');
+   result.push({code,originalCode,sourceCycle,regionIds,modal,source:normalize(a.o.str+' | '+a.n.str+' | '+clusterText+' | '+modal),clusters:numbers,page:pageIndex+1});
+  }
+ }
+ return {rows:result,layout,date:detectedDate,warnings};
+}
+ return {validate,merge,clean,equal,parsePlan,parseDecargoPages,rowsFromTextItems,terminal,collections};
 });
