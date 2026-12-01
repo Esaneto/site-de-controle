@@ -99,5 +99,48 @@ function parseDecargoPages(pages,regions){
  if(expected&&expected!==result.length)warnings.push('O documento informa '+expected+' rotas; foram reconhecidas '+result.length+'.');
  return {rows:result,layout:layouts.size===1?[...layouts][0]:layouts.size?'misto':'',date:detectedDate,warnings};
 }
- return {validate,merge,clean,equal,parsePlan,parseDecargoPages,rowsFromTextItems,terminal,collections};
+function scaleRegions(text,regions){
+ const key=x=>norm(x).replace(/\s+/g,' '), map=new Map();
+ for(const r of regions){map.set(key(r.name),r.id);if(r.whatsapp)map.set(key(r.whatsapp),r.id)}
+ for(const [id,...labels] of aliases)for(const l of labels)if(regions.some(r=>r.id===id)&&!map.has(key(l)))map.set(key(l),id);
+ for(const [label,id] of [['cardoso','g6'],['sao francisco de itabapoana','g4'],['travessao','g1'],['dores de macabu','g1'],['tres vendas','g1'],['sao joaquim','g6']])if(regions.some(r=>r.id===id)&&!map.has(label))map.set(label,id);
+ const ids=[],unknown=[];for(const t of String(text||'').split(/\s*[/;,+]\s*/).filter(Boolean)){const id=map.get(key(t));if(id){if(!ids.includes(id))ids.push(id)}else unknown.push(t)}return {regionIds:ids,unknown};
+}
+function matchScaleDriver(name,drivers){
+ const clean=x=>norm(x).replace(/\s+[-–—]\s+(?:vuc|hr|pp|van|utilitario)\b.*$/,'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+ const n=clean(name);if(!n)return null;
+ const found=drivers.filter(d=>clean(d.name)===n||d.nick&&clean(d.nick)===n);return found.length===1?found[0].id:null;
+}
+function parseScalePages(pages,regions){
+ const rows=[],warnings=[];let date='',sourceCycle='',modal='',header=null;
+ const clean=x=>String(x||'').replace(/[\u0000\u200b-\u200f]/g,'').replace(/\s+/g,' ').trim(),k=x=>norm(x).replace(/\s+/g,' ');
+ const dateRx=/\b(\d{2})[\/.-](\d{2})[\/.-](20\d{2})\b/,isoRx=/\b(20\d{2})[-/](\d{2})[-/](\d{2})\b/;
+ const cycleRx=/\b(?:escala|ciclo|expedicao)\s*[:\-–—]?\s*(CPM|AM1|PM1|SD1|AM|PM|SD)\b/i;
+ const codeRx=/^(?:(CPM|AM1|PM1|SD1|AM|PM|SD)[_-])?([A-Z]{1,4}\d{1,4}[A-Z]?)(?:[_-](CPM|AM1|PM1|SD1|AM|PM|SD))?$/i;
+ const cycle=x=>({AM:'AM1',PM:'PM1',SD:'SD1'}[String(x).toUpperCase()]||String(x).toUpperCase());
+ for(let pi=0;pi<pages.length;pi++){
+  const p=pages[pi],lines=[];
+  for(const i of (p.items||[]).filter(i=>i.transform&&clean(i.str)).map(i=>({str:clean(i.str),x:i.transform[4]/p.width,y:i.transform[5]})).sort((a,b)=>b.y-a.y||a.x-b.x)){let l=lines.find(l=>Math.abs(l.y-i.y)<2);if(!l){l={y:i.y,items:[]};lines.push(l)}l.items.push(i)}
+  for(const l of lines){const cells=l.items.sort((a,b)=>a.x-b.x),line=cells.map(c=>c.str).join(' '),n=k(line);const dm=line.match(dateRx),im=line.match(isoRx),cm=n.match(cycleRx);if(cm)sourceCycle=cycle(cm[1]);if(dm&&!date)date=dm[3]+'-'+dm[2]+'-'+dm[1];if(im&&!date)date=im[1]+'-'+im[2]+'-'+im[3];
+   if(/^(?:utilitarios?|vans?|vuc(?:s)?|passeio|veiculos? de passeio|motos?|utilitario tks|van tks|van frota|vuc hr|vuc pp)$/.test(n)){modal=line;continue}
+   const driverCol=cells.find(c=>/^(?:motorista(?:s)?|driver(?:s)?|nome(?: do motorista)?)$/.test(k(c.str)));
+   if(driverCol){
+    const explicit=cells.find(c=>/^(?:codigo(?: da rota)?|id da rota|rota nova|nova rota|rota original|identificador|veiculo)$/.test(k(c.str)));
+    const route=cells.find(c=>/^rota$/.test(k(c.str))),dest=cells.find(c=>/^(?:cidade(?:s)?|regiao(?:es)?|destino(?:s)?|municipio(?:s)?|localidade(?:s)?|area)$/.test(k(c.str)));
+    const code=explicit||route,region=dest||(explicit?route:null),modalCol=cells.find(c=>/^(?:modal|tipo(?: de veiculo)?)$/.test(k(c.str))),statusCol=cells.find(c=>/^(?:status|situacao)$/.test(k(c.str)));
+    if(code&&region&&code!==region){header={cols:[['code',code],['region',region],['driver',driverCol],['modal',modalCol],['status',statusCol]].filter(x=>x[1]).sort((a,b)=>a[1].x-b[1].x),x:code.x};continue}
+   }
+   if(!header)continue;
+   const val={};for(const c of cells){let col=header.cols[0];for(const x of header.cols)if(c.x>=x[1].x-.013)col=x;val[col[0]]=(val[col[0]]?val[col[0]]+' ':'')+c.str}
+   const match=String(val.code||'').replace(/\s+/g,'').match(codeRx);if(!match||!val.driver||!val.region)continue;
+   if(!/[\p{L}]/u.test(val.driver))continue;
+   const r=scaleRegions(val.region,regions);const c=match[2].toUpperCase(),cy=cycle(match[1]||match[3]||sourceCycle||'');
+   if(r.unknown.length)warnings.push(c+': região não reconhecida: '+r.unknown.join(', '));
+   const statusText=k(val.status),documentStatus=/^(?:finalizou(?: rota)?|finalizada|concluida|concluido)$/.test(statusText)?'done':statusText==='rts'?'rts':'';
+   rows.push({code:c,originalCode:'',sourceCycle:cy,regionIds:r.regionIds,regionText:val.region,unknownRegions:r.unknown,modal:val.modal||modal,driverName:val.driver,documentStatus,source:line,page:pi+1});
+  }
+ }
+ return {rows,layout:'escala',date,warnings};
+}
+ return {validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,scaleRegions,matchScaleDriver,rowsFromTextItems,terminal,collections};
 });
