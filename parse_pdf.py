@@ -15,7 +15,7 @@ def cycle(s):
     return {'AM':'AM1','PM':'PM1','SD':'SD1'}.get(s.upper(),s.upper())
 
 def parse(data):
-    rows, warnings, layouts = [], [], set()
+    rows, warnings, layouts, pages = [], [], set(), []
     date = ''
     with fitz.open(stream=data, filetype='pdf') as doc:
         if doc.needs_pass: raise ValueError('PDF protegido por senha.')
@@ -23,6 +23,7 @@ def parse(data):
         for page in doc:
             w=page.rect.width
             spans=[(s['origin'][0]/w,s['origin'][1],clean(s['text'])) for b in page.get_text('dict',flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES)['blocks'] for l in b.get('lines',[]) for s in l['spans'] if clean(s['text'])]
+            pages.append(dict(width=w,height=page.rect.height,items=[dict(str=t,transform=[1,0,0,1,x*w,page.rect.height-y]) for x,y,t in spans]))
             plain=' '.join(t for _,_,t in spans)
             match=re.search(r'\bData\s*:\s*(20\d{2}-\d{2}-\d{2})\b',plain,re.I)
             if match: date=match.group(1)
@@ -51,6 +52,7 @@ def parse(data):
                 if not nums or any(not 1<=v<=18 for v in nums): warnings.append(f'{code}: cluster não reconhecido.')
                 if not modal: warnings.append(f'{code}: veículo não reconhecido.')
                 rows.append(dict(code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1))
+    if not rows: return dict(rows=[],pages=pages,date=date,warnings=warnings)
     return dict(rows=rows,layout=next(iter(layouts)) if len(layouts)==1 else 'misto' if layouts else '',date=date,warnings=warnings)
 
 if __name__=='__main__':
