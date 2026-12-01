@@ -58,7 +58,7 @@ app.post('/api/parse-plan',auth,limitPdf,express.raw({type:'application/pdf',lim
  pdfActive++;
  const child=execFile('python3',[path.join(__dirname,'parse_pdf.py')],{cwd:__dirname,env:{PATH:process.env.PATH,PYTHONPATH:path.join(__dirname,'.pdfdeps'),PYTHONIOENCODING:'utf-8'},timeout:25000,maxBuffer:2*1024*1024},(err,stdout)=>{
   pdfActive--;if(err)return res.status(422).json({error:'Não foi possível ler este planejamento pelo leitor alternativo.'});
-  try{const parsed=JSON.parse(stdout);if(!Array.isArray(parsed.rows)||!parsed.rows.length)return res.status(422).json({error:'Nenhuma rota reconhecida no PDF.'});res.json(parsed)}catch{return res.status(422).json({error:'Falha na leitura do PDF.'})}
+  try{const parsed=JSON.parse(stdout);if((!Array.isArray(parsed.rows)||!parsed.rows.length)&&!parsed.pages?.length)return res.status(422).json({error:'Nenhuma rota reconhecida no PDF.'});res.json(parsed)}catch{return res.status(422).json({error:'Falha na leitura do PDF.'})}
  });child.stdin.on('error',()=>{});child.stdin.end(req.body);
 });
 app.use('/api',(req,res)=>res.status(404).json({error:'Recurso não encontrado.'}));
