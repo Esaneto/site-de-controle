@@ -9,6 +9,7 @@
   if(!d||d.schema!==1||!d.settings||typeof d.settings!=='object'||!Array.isArray(d.backupLog))throw Error('Estrutura inválida.');
   for(const k of collections){if(!Array.isArray(d[k])||d[k].some(x=>!x||typeof x.id!=='string'||!x.id)||new Set(d[k].map(x=>x.id)).size!==d[k].length)throw Error('IDs inválidos: '+k)}
   if(!d.shifts.some(s=>!s.inactive))throw Error('Sem ciclos ativos.');
+  if(!d.statuses.some(s=>s.id==='to_assign'))d.statuses.push({id:'to_assign',name:'Atribuir',emoji:'🟡',color:'#a16207'});
   const ids=k=>new Set(d[k].map(x=>x.id)),drivers=ids('drivers'),shifts=ids('shifts'),statuses=ids('statuses'),off=new Set(),active=new Set(),plates=new Set(),codes=new Set();
   for(const s of ['assigned','arrived','loading','out','late','done','rts','vacant','free','cancelled','folga','inactive','blocked'])if(!statuses.has(s))throw Error('Status obrigatório ausente: '+s);
   for(const f of d.folgas){const key=f.driverId+'|'+f.date;if(!drivers.has(f.driverId)||!/^\d{4}-\d{2}-\d{2}$/.test(f.date)||off.has(key))throw Error('Folga inválida ou duplicada.');off.add(key)}
