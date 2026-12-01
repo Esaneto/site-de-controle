@@ -30,21 +30,26 @@
  }
  const aliases=[['g1','campos dos goytacazes','campos'],['g2','guarus'],['g3','sao joao da barra','sjb'],['g4','sao francisco do itabapoana','sao francisco','sfi'],['g5','sao fidelis'],['g6','cardoso moreira'],['g7','italva'],['g8','cambuci'],['g9','itaocara'],['g10','baixada'],['g11','ururai'],['g12','morro do coco'],['g13','santo antonio de padua'],['g14','volta grande'],['g15','carapebus'],['g16','quissama'],['g17','conceicao de macabu'],['g18','macae']];
  function parsePlan(lines,regions){
-  const known=new Set(regions.map(r=>r.id)),result=[],byCode=new Map();let row=null;
-  const codeRx=/^(?:rota\s*[:#-]?\s*)?([a-z]{1,4}\s*-?\s*\d{1,4}[a-z]?)(?=\s|[;|:]|$)/i;
-  for(const raw of lines){const text=String(raw||'').replace(/\s+/g,' ').trim();if(!text)continue;
-   const code=text.match(codeRx);if(code&&!/^(?:am|pm|sd|cpm)\s*\d/i.test(code[1])){const c=code[1].replace(/\s+/g,'').toUpperCase();row=byCode.get(c);if(!row){row={code:c,regionIds:[],modal:'',source:[]};byCode.set(c,row);result.push(row)}}
-   if(!row)continue;
-   const body=code?text.slice(code[0].length):text, n=norm(body);row.source.push(text);
-   const found=new Set();
-   // Only numbers explicitly labelled cluster are interpreted.
-   for(const m of n.matchAll(/\bclusters?\s*[:#-]?\s*((?:0?[1-9]|1[0-8])(?:\s*[/,;+]\s*(?:0?[1-9]|1[0-8]))*)\b/g)){for(const k of m[1].match(/\d+/g)||[])if(known.has('g'+Number(k)))found.add('g'+Number(k))}
-   if(!found.size){for(const [id,...a] of aliases){if(!known.has(id))continue; if(a.some(v=>new RegExp('\\b'+v+'\\b').test(n)))found.add(id)}}
-   for(const id of found)if(!row.regionIds.includes(id))row.regionIds.push(id);
-   const modal=body.match(/\b(?:UTILIT[ÁA]RIO(?:\s+(?:TKS|FROTA|AGREGADO))?|VAN(?:\s+(?:TKS|VAMOS|FROTA|AGREGADO))?|VUC(?:\s+(?:HR|PP|LM|SPOT))?|PASSEIO|MOTO|FIORINO|HR|CARRO)\b/i);
-   if(modal&&!row.modal)row.modal=modal[0].toUpperCase();
-  }
-  return result.map(x=>({...x,source:x.source.join(' ').slice(0,350)}));
+ const known=new Set(regions.map(r=>r.id)),result=[],byCode=new Map();let row=null,columns=null;
+ const codeRx=/^(?:rota\s*[:#-]?\s*)?([a-z]{1,4}\s*-?\s*\d{1,4}[a-z]?)(?=\s|[;|:]|$)/i;
+ const modalRx=/\b(?:UTILIT[ÁA]RIO(?:\s+(?:TKS|FROTA|AGREGADO))?|VAN(?:\s+(?:TKS|VAMOS|FROTA|AGREGADO))?|VUC(?:\s+(?:HR|PP|LM|SPOT))?|PASSEIO|MOTO|FIORINO|HR|CARRO)\b/i;
+ const clusterIds=text=>{const n=String(text||'').trim();if(!/^(?:0?[1-9]|1[0-8])(?:\s*[/,;+]\s*(?:0?[1-9]|1[0-8]))*$/.test(n))return [];return (n.match(/\d+/g)||[]).map(k=>'g'+Number(k)).filter(id=>known.has(id))};
+ for(const raw of lines){const text=String(raw||'').replace(/\s+/g,' ').trim();if(!text)continue;const cells=text.split(/\s*[|;]\s*/),labels=cells.map(norm);
+  if(cells.length>1&&labels.some(x=>/^(?:codigo(?: da rota)?|rota|id da rota)$/.test(x))&&labels.some(x=>/cluster|cidade|municipio|modal/.test(x))){columns={code:labels.findIndex(x=>/^(?:codigo(?: da rota)?|rota|id da rota)$/.test(x)),cluster:labels.findIndex(x=>/cluster/.test(x)),city:labels.findIndex(x=>/cidade|municipio|regiao/.test(x)),modal:labels.findIndex(x=>/modal|veiculo/.test(x)),count:cells.length};continue}
+  const tab=columns&&cells.length>=columns.count-1&&columns.code>=0;
+  const tableCode=tab?String(cells[columns.code]||'').trim():'';
+  const code=tab&&/^[A-Z0-9-]{1,24}$/i.test(tableCode)&&/\d/.test(tableCode)?[tableCode,tableCode]:text.match(codeRx);
+  if(code&&!/^(?:am|pm|sd|cpm)\s*\d/i.test(code[1])){const c=code[1].replace(/\s+/g,'').toUpperCase();row=byCode.get(c);if(!row){row={code:c,regionIds:[],clusters:[],cityIds:[],modal:'',source:[]};byCode.set(c,row);result.push(row)}}else if(tab&&tableCode){continue}
+  if(!row)continue;
+  const body=tab?cells.slice(0,columns.count).join(' '):code?text.slice(code[0].length):text;row.source.push(text);
+  let exact=tab&&columns.cluster>=0?clusterIds(cells[columns.cluster]):[];
+  for(const m of norm(body).matchAll(/\bclusters?\s*[:#-]?\s*((?:0?[1-9]|1[0-8])(?:\s*[/,;+]\s*(?:0?[1-9]|1[0-8]))*)\b/g))exact.push(...clusterIds(m[1]));
+  for(const id of exact)if(!row.clusters.includes(id))row.clusters.push(id);
+  const cityText=tab&&columns.city>=0?norm(cells[columns.city]):norm(body);
+  for(const [id,...a] of aliases){if(!known.has(id))continue;if(a.some(v=>new RegExp('\\b'+v+'\\b').test(cityText))&&!row.cityIds.includes(id))row.cityIds.push(id)}
+  const modalText=tab&&columns.modal>=0?String(cells[columns.modal]||'').trim():body;const modal=modalText.match(modalRx);if(!row.modal&&(modal||tab&&columns.modal>=0&&modalText))row.modal=tab&&columns.modal>=0?modalText:modal[0].toUpperCase();
  }
+ return result.map(x=>({code:x.code,regionIds:x.clusters.length?x.clusters:x.cityIds,modal:x.modal,source:x.source.join(' ').slice(0,350)}));
+}
  return {validate,merge,clean,equal,parsePlan,terminal,collections};
 });
