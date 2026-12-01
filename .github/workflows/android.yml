@@ -1,6 +1,7 @@
 name: Compilar APK DECARGO
 on:
   push:
+    branches: [main]
     paths:
       - 'android/**'
       - 'index.html'
@@ -10,6 +11,7 @@ permissions:
   contents: write
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
