@@ -53,41 +53,50 @@
 }
  function rowsFromTextItems(items){const ordered=items.filter(x=>x.str&&x.transform).sort((a,b)=>b.transform[5]-a.transform[5]||a.transform[4]-b.transform[4]),rows=[];for(const x of ordered){let r=rows.find(r=>Math.abs(r.y-x.transform[5])<2.6);if(!r){r={y:x.transform[5],items:[]};rows.push(r)}r.items.push(x)}return rows.map(r=>{r.items.sort((a,b)=>a.transform[4]-b.transform[4]);let last=null,txt='';for(const x of r.items){if(!String(x.str).trim())continue;txt+=(last&&x.transform[4]-(last.transform[4]+last.width)>12?' | ':last?' ':'')+x.str;last=x}return txt}).filter(x=>x.trim())}
 function parseDecargoPages(pages,regions){
- const known=new Set(regions.map(r=>r.id)),result=[],warnings=[];let detectedDate='',layout='';
+ const known=new Set(regions.map(r=>r.id)),result=[],warnings=[],layouts=new Set();let detectedDate='',expected=0;
  const shifts='CPM|AM1|PM1|SD1|AM|PM|SD';
- const originalRx=new RegExp('^('+shifts+')[_-]([A-Z]{1,4}\\d{1,4}[A-Z]?)$','i');
- const newRx=new RegExp('^([A-Z]{1,4}\\d{1,4}[A-Z]?)[_-]('+shifts+')$','i');
+ const oldRx=new RegExp('^('+shifts+')[_-]([A-Z]{1,4}\\d{1,4}[A-Z]?)$','i'),newRx=new RegExp('^([A-Z]{1,4}\\d{1,4}[A-Z]?)[_-]('+shifts+')$','i');
  const cycle=s=>({AM:'AM1',PM:'PM1',SD:'SD1'}[s.toUpperCase()]||s.toUpperCase());
- const compact=s=>String(s||'').replace(/\u0000/g,'').replace(/\s+/g,'').toUpperCase();
- const normalize=s=>String(s||'').replace(/\u0000/g,'').replace(/\s+/g,' ').trim().normalize('NFC');
- for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
-  const p=pages[pageIndex],w=Number(p.width),h=Number(p.height);if(!(w>0&&h>0))continue;
-  const items=p.items.filter(i=>i.str&&i.transform&&normalize(i.str)).map(i=>({str:normalize(i.str),x:i.transform[4]/w,y:i.transform[5],width:(Number(i.width)||0)/w}));
-  const plain=items.map(i=>i.str).join(' '),dateMatch=plain.match(/\bData\s*:\s*(20\d{2}-\d{2}-\d{2})\b/i);if(dateMatch)detectedDate=dateMatch[1];
-  const old=items.map(i=>({...i,m:compact(i.str).match(originalRx)})).filter(i=>i.m&&i.x<.13);
-  const newer=items.map(i=>({...i,m:compact(i.str).match(newRx)})).filter(i=>i.m&&i.x<.24);
-  if(!old.length||!newer.length)continue;
-  const official=newer.filter(i=>i.x>.13).length>newer.length/2;
-  const kind=official?'oficial':'planejamento';if(layout&&layout!==kind)layout='misto';else if(!layout)layout=kind;
-  const cb=official?[.215,.284]:[.533,.568],mb=official?[.285,.391]:[.359,.440];
-  const rows=old.map(o=>{const n=newer.filter(n=>cycle(n.m[2])===cycle(o.m[1])&&Math.abs(n.y-o.y)<=Math.max(4,h*.012)).sort((a,b)=>Math.abs(a.y-o.y)-Math.abs(b.y-o.y))[0];return {o,n,y:o.y}}).filter(r=>r.n).sort((a,b)=>b.y-a.y);
-  if(rows.length!==old.length)warnings.push('Página '+(pageIndex+1)+': '+(old.length-rows.length)+' códigos sem correspondência na coluna de rota.');
-  for(let i=0;i<rows.length;i++){
-   const a=rows[i],above=i?(rows[i-1].y+a.y)/2:a.y+(rows.length>1?Math.min(18,(a.y-rows[i+1].y)/2):12),below=i+1<rows.length?(a.y+rows[i+1].y)/2:a.y-(i?Math.min(18,(rows[i-1].y-a.y)/2):12);
-   const inBand=x=>x.y<=above&&x.y>below;
-   const clusterItems=items.filter(x=>x.x>=cb[0]&&x.x<cb[1]&&inBand(x)&&Math.abs(x.y-a.y)<=Math.max(4,h*.012)&&/^[\d\s;,/+]+$/.test(x.str)).sort((a,b)=>b.y-a.y||a.x-b.x);
-   const clusterText=clusterItems.map(x=>x.str).join('').replace(/\s+/g,'');
-   const numbers=/^\d{1,2}(?:[;,/+]\d{1,2})*$/.test(clusterText)?clusterText.match(/\d+/g).map(Number):[];
-   const regionIds=[...new Set(numbers.map(n=>'g'+n).filter(id=>known.has(id)))];
-   const modalItems=items.filter(x=>x.x>=mb[0]&&x.x<mb[1]&&inBand(x)&&Math.abs(x.y-a.y)<=Math.max(10,h*.025)&&!/^(?:modal|ve[ií]culo)$/i.test(x.str)).sort((a,b)=>Math.abs(b.y-a.y)<.8?a.x-b.x:b.y-a.y);
-   const modal=normalize(modalItems.map(x=>x.str).join(' '));
-   const code=a.n.m[1].toUpperCase(),originalCode=a.o.m[2].toUpperCase(),sourceCycle=cycle(a.o.m[1]);
-   if(!regionIds.length||numbers.some(n=>!known.has('g'+n)))warnings.push(code+': confira o cluster/região.');
-   if(!modal)warnings.push(code+': confira o veículo indicado.');
-   result.push({code,originalCode,sourceCycle,regionIds,modal,source:normalize(a.o.str+' | '+a.n.str+' | '+clusterText+' | '+modal),clusters:numbers,page:pageIndex+1});
+ const clean=s=>String(s||'').replace(/[\u0000\u200b-\u200f\u202a-\u202e\ufeff]/g,'').replace(/[‐‑‒–—−]/g,'-').replace(/\s+/g,' ').trim().normalize('NFC'),compact=s=>clean(s).replace(/\s+/g,'').toUpperCase();
+ for(let pi=0;pi<pages.length;pi++){
+  const p=pages[pi],w=Number(p.width),h=Number(p.height);if(!(w>0&&h>0))continue;
+  const items=p.items.filter(i=>i.str&&i.transform&&clean(i.str)).map(i=>({str:clean(i.str),x:i.transform[4]/w,y:i.transform[5],width:Math.abs(Number(i.width)||0)/w}));
+  const plain=items.map(i=>i.str).join(' '),dm=plain.match(/\bData\s*:\s*(20\d{2}-\d{2}-\d{2})\b/i),ct=plain.match(/\bData\s*:\s*20\d{2}-\d{2}-\d{2}\s*[·•-]?\s*(\d+)\s+rotas\b/i);if(dm)detectedDate=dm[1];if(ct)expected=Number(ct[1]);
+  const lines=[];for(const i of items.slice().sort((a,b)=>b.y-a.y||a.x-b.x)){let l=lines.find(l=>Math.abs(l.y-i.y)<1.6);if(!l){l={y:i.y,items:[]};lines.push(l)}l.items.push(i)}
+  const cell=(l,lo,hi)=>l.items.filter(i=>i.x>=lo&&i.x<hi).sort((a,b)=>a.x-b.x).map(i=>i.str).join(' ');
+  function anchors(official){
+   const oc=official?[.045,.114]:[.008,.065],nc=official?[.135,.205]:[.065,.12],out=[];
+   for(const l of lines){
+    let om=compact(cell(l,...oc)).match(oldRx),nm=compact(cell(l,...nc)).match(newRx);
+    if(!om||!nm){
+     const left=cell(l,oc[0],nc[1]).replace(/\s*_\s*/g,'_').replace(/([A-Z])\s+(?=\d)/gi,'$1');
+     const pair=left.match(new RegExp('^('+shifts+')[_-]([A-Z]{1,4}\\d{1,4}[A-Z]?)\\s+(?:('+shifts+')\\s+)?([A-Z]{1,4}\\d{1,4}[A-Z]?)[_-]('+shifts+')(?:\\s|$)','i'));
+     if(pair){om=[pair[0],pair[1],pair[2]];nm=[pair[0],pair[4],pair[5]]}
+    }
+    if(om&&nm&&cycle(om[1])===cycle(nm[2]))out.push({y:l.y,originalCode:compact(om[2]),code:compact(nm[1]),sourceCycle:cycle(om[1])});
+   }
+   return out.sort((a,b)=>b.y-a.y);
   }
+  const oa=anchors(true),ob=anchors(false),official=oa.length>ob.length||(oa.length===ob.length&&/roteiriza/i.test(plain)),rows=official?oa:ob;
+  if(!rows.length){warnings.push('Página '+(pi+1)+': não foram reconhecidas as colunas de rota.');continue}
+  layouts.add(official?'oficial':'planejamento');
+  const cb=official?[.215,.284]:[.533,.568],mb=official?[.285,.391]:[.359,.440];
+  for(let i=0;i<rows.length;i++){
+   const r=rows[i],above=i?(rows[i-1].y+r.y)/2:r.y+14,below=i+1<rows.length?(r.y+rows[i+1].y)/2:r.y-14;
+   const inBand=x=>x.y<=above&&x.y>below;
+   const sorted=(a,b)=>Math.abs(b.y-a.y)<.8?a.x-b.x:b.y-a.y;
+   const cl=items.filter(x=>x.x>=cb[0]&&x.x<cb[1]&&inBand(x)&&Math.abs(x.y-r.y)<=5&&/^[\d\s;,/+]+$/.test(x.str)).sort(sorted).map(x=>x.str).join('').replace(/\s+/g,'');
+   const numbers=/^\d{1,2}(?:[;,/+]\d{1,2})*$/.test(cl)?cl.match(/\d+/g).map(Number):[];
+   const regionIds=[...new Set(numbers.map(n=>'g'+n).filter(id=>known.has(id)))];
+   const modal=clean(items.filter(x=>x.x>=mb[0]&&x.x<mb[1]&&inBand(x)&&Math.abs(x.y-r.y)<=13&&!/^(?:modal|ve[ií]culo)$/i.test(x.str)).sort(sorted).map(x=>x.str).join(' '));
+   if(!regionIds.length||numbers.some(n=>!known.has('g'+n)))warnings.push(r.code+': cluster não reconhecido.');
+   if(!modal)warnings.push(r.code+': veículo indicado não reconhecido.');
+   result.push({...r,regionIds,modal,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
+  }
+  const originalCount=lines.filter(l=>oldRx.test(compact(cell(l,official?.045:.008,official?.114:.065)))).length;if(originalCount>rows.length)warnings.push('Página '+(pi+1)+': '+(originalCount-rows.length)+' rotas sem correspondência.');
  }
- return {rows:result,layout,date:detectedDate,warnings};
+ if(expected&&expected!==result.length)warnings.push('O documento informa '+expected+' rotas; foram reconhecidas '+result.length+'.');
+ return {rows:result,layout:layouts.size===1?[...layouts][0]:layouts.size?'misto':'',date:detectedDate,warnings};
 }
  return {validate,merge,clean,equal,parsePlan,parseDecargoPages,rowsFromTextItems,terminal,collections};
 });
