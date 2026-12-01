@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: decargo-v2
+    runtime: node
+    plan: free
+    region: virginia
+    branch: v2-offline-sync
+    buildCommand: npm install --no-audit --no-fund && npm test && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DECARGO_ACCESS_KEY
+        sync: false
