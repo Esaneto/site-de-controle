@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "DECARGO EXPRESS",
+  "short_name": "DECARGO",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#EEF7FD",
+  "theme_color": "#142337",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
