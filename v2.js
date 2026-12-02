@@ -277,26 +277,36 @@ async function readWaveImages(files){
  try{
  show('Analisando imagem','<p id="waveProgress">Preparando leitor de imagem…</p>');
  for(const file of Array.from(files)){try{
- const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas'),scale=Math.min(1,2000/Math.max(bitmap.width,bitmap.height));canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+ const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas'),scale=Math.min(1,3000/Math.max(bitmap.width,bitmap.height));canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
  if(!window.Tesseract)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./ocr/tesseract.min.js';s.onload=resolve;s.onerror=()=>reject(Error('Leitor de imagem indisponível.'));document.head.appendChild(s)});
  if(!worker)worker=await window.Tesseract.createWorker('eng',1,{workerPath:new URL('./ocr/worker.min.js',location.href).href,corePath:new URL('./ocr/',location.href).href});
  await worker.setParameters({tessedit_pageseg_mode:'11',tessedit_char_whitelist:''});
- const enlarged=waveCrop(canvas,0,0,canvas.width,canvas.height,2);
- const result=await worker.recognize(enlarged,{}, {text:true,blocks:true});
- const words=[],heads=[];
- for(const b of result.data.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[]){
- const m=l.text.match(/\bOnda\s*(\d+)/i);if(m)heads.push({n:Number(m[1]),y:l.bbox.y0});
- for(const w of l.words||[]){const box=w.bbox;words.push({text:w.text.toUpperCase().replace(/[^A-Z0-9]/g,''),x:(box.x0+box.x1)/2,y:(box.y0+box.y1)/2,h:box.y1-box.y0});}
- }
- heads.sort((a,b)=>a.y-b.y);
  const known=new Map(db.routes.filter(r=>r.date===waveContext.date&&r.shiftId===waveContext.shift&&r.status!=='cancelled').map(r=>[String(r.code).toUpperCase().replace(/\s+/g,''),r]));
- const numbers=words.filter(w=>/^\d{1,3}$/.test(w.text)&&Number(w.text)>0);
- let found=0;
- for(const w of words){if(!known.has(w.text))continue;
- const candidates=numbers.filter(n=>n.y<w.y&&w.y-n.y<=Math.max(w.h*3.5,24)&&Math.abs(n.x-w.x)<=Math.max(w.h,12)).sort((a,b)=>Math.abs(a.x-w.x)+Math.abs(a.y-w.y)-Math.abs(b.x-w.x)-Math.abs(b.y-w.y));
- const slot=candidates[0]?.text||'',wave=heads.filter(h=>h.y<w.y).pop()?.n||'';
- const row={wave:String(wave),slot,code:w.text};const previous=waveDraft.findIndex(r=>norm(r.code)===norm(row.code));if(previous<0)waveDraft.push(row);else if(row.wave&&row.slot)waveDraft[previous]=row;found++;
+ const words=[],heads=[],detected=new Map();
+ async function scan(x,y,w,h,mode,gray=false){
+ const crop=waveCrop(canvas,x,y,w,h,3);
+ if(gray){const g=crop.getContext('2d'),im=g.getImageData(0,0,crop.width,crop.height);for(let i=0;i<im.data.length;i+=4){const v=Math.min(255,Math.max(0,(Math.min(im.data[i],im.data[i+1],im.data[i+2])-100)*2.2+100));im.data[i]=im.data[i+1]=im.data[i+2]=v}g.putImageData(im,0,0)}
+ await worker.setParameters({tessedit_pageseg_mode:String(mode),tessedit_char_whitelist:''});
+ const result=await worker.recognize(crop,{}, {text:true,blocks:true});
+ for(const b of result.data.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[]){
+ const m=l.text.match(/\bOnda\s*(\d+)/i);if(m)heads.push({n:Number(m[1]),y:y+(l.bbox.y0-10)/3});
+ const line=[];for(const w of l.words||[]){const box=w.bbox;const item={text:w.text.toUpperCase().replace(/[^A-Z0-9]/g,''),x:x+((box.x0+box.x1)/2-10)/3,y:y+((box.y0+box.y1)/2-10)/3,h:(box.y1-box.y0)/3};words.push(item);line.push(item)}
+ for(let i=1;i<line.length;i++){const a=line[i-1],b=line[i];if(/^[A-Z]{1,3}$/.test(a.text)&&/^\d{1,3}$/.test(b.text)&&b.x-a.x<Math.max(a.h*2.5,12))words.push({...a,text:a.text+b.text,x:(a.x+b.x)/2})}
  }
+ }
+ await scan(0,0,canvas.width,canvas.height,11);
+ // Overlapping strips recover small text missed in the full screenshot.
+ const band=Math.ceil(canvas.height/3);
+ for(let y=0;y<canvas.height;y+=band){const top=Math.max(0,y-35),bottom=Math.min(canvas.height,y+band+35);await scan(0,top,canvas.width,bottom-top,11,true)}
+ heads.sort((a,b)=>a.y-b.y);
+ const numbers=words.filter(w=>/^\d{1,3}$/.test(w.text)&&Number(w.text)>0);
+ for(const w of words){let code=w.text;if(!known.has(code)){const m=code.match(/^([A-Z]{1,3})([0-9OIL]+)$/);if(m){const corrected=m[1]+m[2].replace(/O/g,'0').replace(/[IL]/g,'1');if(known.has(corrected))code=corrected}}if(!known.has(code))continue;
+ const candidates=numbers.filter(n=>n.y<w.y&&w.y-n.y<=Math.max(w.h*4.5,24)&&Math.abs(n.x-w.x)<=Math.max(w.h*1.2,10)).sort((a,b)=>Math.abs(a.x-w.x)*2+Math.abs(a.y-w.y)-Math.abs(b.x-w.x)*2-Math.abs(b.y-w.y));
+ const slot=candidates[0]?.text||'',wave=heads.filter(h=>h.y<w.y).pop()?.n||'';
+ const row={wave:String(wave),slot,code};const prev=detected.get(code);if(!prev||(!prev.wave||!prev.slot)&&row.wave&&row.slot)detected.set(code,row);
+ }
+ let found=detected.size;
+ for(const row of detected.values()){const previous=waveDraft.findIndex(r=>norm(r.code)===norm(row.code));if(previous<0)waveDraft.push(row);else if(row.wave&&row.slot)waveDraft[previous]=row;}
  if(!found)throw Error('Nenhum código da escala selecionada foi encontrado. Confira data, turno e nitidez.');
 
  }catch(e){failures.push(file.name+': '+e.message)}}
@@ -321,3 +331,6 @@ function saveWaveDraft(){
  SyncCore.validate(db);if(!persist())throw Error('Não foi possível salvar.');render();toast(saved+' vagas atualizadas');if(pending.length)toast(saved+' vagas atualizadas · '+pending.length+' não reconhecidas');
  }catch(e){db=old;error(e.message)}
 }
+
+function editRouteWave(id){const r=get(db.routes,id);if(!r)return;show('Onda e vaga · '+r.code,field('manualWave','Onda',r.wave||'','number')+field('manualSlot','Vaga',r.vaga||'','number')+'<div id="err" class="error"></div><button class="primary" onclick="saveRouteWave(dec(\''+enc(id)+'\'))">Salvar</button>')}
+function saveRouteWave(id){const r=get(db.routes,id);if(!r)return;const w=val('manualWave'),s=val('manualSlot');if(w&&(!/^\d+$/.test(w)||Number(w)<1)||s&&(!/^\d+$/.test(s)||Number(s)<1))return error('Informe números positivos ou deixe em branco.');const old=clone(db);try{r.wave=w?Number(w):null;r.vaga=s;event(r,'edição onda','Onda '+(w||'—')+' · Vaga '+(s||'—'));SyncCore.validate(db);if(!persist())throw Error('Não foi possível salvar.');waveContext=null;waveDraft=[];closeSheet();render();toast('Onda e vaga atualizadas')}catch(e){db=old;error(e.message)}}
