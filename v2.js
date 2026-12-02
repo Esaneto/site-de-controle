@@ -269,17 +269,6 @@ function openWaveImage(){
  if(waveContext?.date===date&&waveContext?.shift===shift&&waveDraft.length){renderWaveDraft();return}
  show('Ondas','<p>Selecione uma ou mais imagens. As rotas sem onda continuam aguardando.</p><p>'+esc(shortDate(date)+' · '+sh(shift)?.name)+'</p><input type="file" accept="image/*" multiple onchange="readWaveImages(this.files)"><p class="muted">Confira os resultados antes de salvar.</p><div id="err" class="error"></div>');
 }
-function waveTiles(canvas){
- const w=canvas.width,h=canvas.height,px=canvas.getContext('2d').getImageData(0,0,w,h).data,mask=new Uint8Array(w*h),out=[];
- for(let i=0;i<mask.length;i++){const r=px[i*4],g=px[i*4+1],b=px[i*4+2];if(r>225&&g>=190&&g<240&&b-g>=8&&r-g>=15&&r-b>=3)mask[i]=1}
- const queue=new Int32Array(w*h);
- for(let i=0;i<mask.length;i++){if(!mask[i])continue;let head=0,tail=1;queue[0]=i;mask[i]=0;let x0=w,x1=0,y0=h,y1=0;
- while(head<tail){const k=queue[head++],x=k%w,y=Math.floor(k/w);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
- for(const n of [x?k-1:-1,x<w-1?k+1:-1,k-w,k+w])if(n>=0&&n<mask.length&&mask[n]){mask[n]=0;queue[tail++]=n}}
- const bw=x1-x0+1,bh=y1-y0+1;if(bw>=16&&bh>=16&&bw/bh>.65&&bw/bh<1.5&&tail>bw*bh*.35)out.push({x:x0,y:y0,w:bw,h:bh});
- }
- return out.sort((a,b)=>a.y-b.y||a.x-b.x);
-}
 function waveCrop(canvas,x,y,w,h,scale=3){
  const c=document.createElement('canvas');c.width=Math.ceil(w*scale)+20;c.height=Math.ceil(h*scale)+20;const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);g.drawImage(canvas,x,y,w,h,10,10,w*scale,h*scale);return c;
 }
@@ -289,24 +278,29 @@ async function readWaveImages(files){
  show('Analisando imagem','<p id="waveProgress">Preparando leitor de imagem…</p>');
  for(const file of Array.from(files)){try{
  const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas'),scale=Math.min(1,2000/Math.max(bitmap.width,bitmap.height));canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
- const tiles=waveTiles(canvas);if(!tiles.length)throw Error('Nenhuma vaga rosa-claro reconhecida. Use uma captura nítida do layout.');
- if(tiles.length>200)throw Error('Imagem muito extensa. Importe menos ondas por vez.');
  if(!window.Tesseract)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./ocr/tesseract.min.js';s.onload=resolve;s.onerror=()=>reject(Error('Leitor de imagem indisponível.'));document.head.appendChild(s)});
  if(!worker)worker=await window.Tesseract.createWorker('eng',1,{workerPath:new URL('./ocr/worker.min.js',location.href).href,corePath:new URL('./ocr/',location.href).href});
- await worker.setParameters({tessedit_pageseg_mode:'11'});
- const left=Math.max(30,Math.min(...tiles.map(t=>t.x))-5),header=waveCrop(canvas,0,0,left,canvas.height,2);
- const hres=await worker.recognize(header,{}, {text:true,blocks:true});
- const heads=[];for(const b of hres.data.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[]){const m=l.text.match(/Onda\s*(\d+)/i);if(m)heads.push({n:Number(m[1]),y:(l.bbox.y0-10)/2})}
- heads.sort((a,b)=>a.y-b.y);
- await worker.setParameters({tessedit_pageseg_mode:'6',tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\n '});
- for(let i=0;i<tiles.length;i++){const t=tiles[i];if($('waveProgress'))$('waveProgress').textContent='Lendo vaga '+(i+1)+' de '+tiles.length;
- const crop=waveCrop(canvas,t.x+2,t.y+2,t.w-4,t.h-4,4),result=await worker.recognize(crop),lines=result.data.text.trim().split(/\n+/).map(s=>s.replace(/\s/g,'').toUpperCase()).filter(Boolean);
- const slot=lines[0]?.match(/^\d{1,3}$/)?.[0]||'',code=lines.slice(1).join('').match(/^[A-Z]{1,3}\d{1,3}$/)?.[0]||'';
- const wave=heads.filter(h=>h.y<=t.y+t.h/2).pop()?.n||'';
- const row={wave:String(wave),slot,code};const previous=code?waveDraft.findIndex(r=>norm(r.code)===norm(code)):-1;if(previous<0)waveDraft.push(row);else if(row.wave&&row.slot)waveDraft[previous]=row;
+ await worker.setParameters({tessedit_pageseg_mode:'11',tessedit_char_whitelist:''});
+ const enlarged=waveCrop(canvas,0,0,canvas.width,canvas.height,2);
+ const result=await worker.recognize(enlarged,{}, {text:true,blocks:true});
+ const words=[],heads=[];
+ for(const b of result.data.blocks||[])for(const p of b.paragraphs||[])for(const l of p.lines||[]){
+ const m=l.text.match(/\bOnda\s*(\d+)/i);if(m)heads.push({n:Number(m[1]),y:l.bbox.y0});
+ for(const w of l.words||[]){const box=w.bbox;words.push({text:w.text.toUpperCase().replace(/[^A-Z0-9]/g,''),x:(box.x0+box.x1)/2,y:(box.y0+box.y1)/2,h:box.y1-box.y0});}
  }
+ heads.sort((a,b)=>a.y-b.y);
+ const known=new Map(db.routes.filter(r=>r.date===waveContext.date&&r.shiftId===waveContext.shift&&r.status!=='cancelled').map(r=>[String(r.code).toUpperCase().replace(/\s+/g,''),r]));
+ const numbers=words.filter(w=>/^\d{1,3}$/.test(w.text)&&Number(w.text)>0);
+ let found=0;
+ for(const w of words){if(!known.has(w.text))continue;
+ const candidates=numbers.filter(n=>n.y<w.y&&w.y-n.y<=Math.max(w.h*3.5,24)&&Math.abs(n.x-w.x)<=Math.max(w.h,12)).sort((a,b)=>Math.abs(a.x-w.x)+Math.abs(a.y-w.y)-Math.abs(b.x-w.x)-Math.abs(b.y-w.y));
+ const slot=candidates[0]?.text||'',wave=heads.filter(h=>h.y<w.y).pop()?.n||'';
+ const row={wave:String(wave),slot,code:w.text};const previous=waveDraft.findIndex(r=>norm(r.code)===norm(row.code));if(previous<0)waveDraft.push(row);else if(row.wave&&row.slot)waveDraft[previous]=row;found++;
+ }
+ if(!found)throw Error('Nenhum código da escala selecionada foi encontrado. Confira data, turno e nitidez.');
+
  }catch(e){failures.push(file.name+': '+e.message)}}
- renderWaveDraft();if(failures.length)toast(failures.length+' imagem(ns) não lida(s). Adicione novamente se necessário.');
+ renderWaveDraft();if(failures.length)error(failures.join(' | '));
  }catch(e){show('Não foi possível ler a imagem','<p class="notice warning">'+esc(e.message)+'</p><button onclick="openWaveImage()">Tentar novamente</button>')}finally{if(worker)await worker.terminate().catch(()=>{});waveBusy=false}
 }
 function waveRoute(code){const matches=db.routes.filter(r=>r.date===waveContext.date&&r.shiftId===waveContext.shift&&r.status!=='cancelled'&&norm(r.code)===norm(code));return matches.length===1?matches[0]:null}
