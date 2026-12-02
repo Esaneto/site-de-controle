@@ -87,4 +87,28 @@ app.post('/api/parse-plan',auth,limitPdf,express.raw({type:'application/pdf',lim
 app.use('/api',(req,res)=>res.status(404).json({error:'Recurso não encontrado.'}));
 app.use(express.static(path.join(__dirname,'public'),{index:'index.html',setHeaders(res,p){if(p.endsWith('index.html')||p.endsWith('sw.js')||p.endsWith('.webmanifest'))res.set('Cache-Control','no-cache')}}));
 app.use((err,req,res,next)=>{res.status(err.type==='entity.too.large'?413:400).json({error:'Solicitação inválida ou muito grande.'})});
-app.listen(Number(process.env.PORT)||10000,'0.0.0.0',()=>{console.log('DECARGO 2.2');setupAccounts().then(active=>console.log(active?'Contas DECARGO prontas':'Aguardando configuração administrativa; acesso anterior mantido')).catch(e=>console.error('Contas indisponíveis',e.code||'configuração'))});
+
+async function reconcileHelpersOnce(){
+ const batch='helpers-2026-12-02-v1';
+ return transaction(async c=>{
+ const q=await c.query('SELECT revision,state FROM decargo_state WHERE id=1 FOR UPDATE');if(!q.rowCount)return;
+ if((await c.query("SELECT 1 FROM decargo_audit WHERE actor='maintenance' AND batch_id=$1",[batch])).rowCount)return;
+ const old=q.rows[0].state,state=JSON.parse(JSON.stringify(old)),norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const pairs=[["Marcelly Teixeira Serpa","Kaic Avlis Serpa","VAN TKS 2025 H2","UAU8E66"],["Rikelmi de Souza Sant'anna","Thiago Pessanha Sant Anna","VAN TKS 2025 H2","UAU8F69"],["Ketellen Adao Lima Araujo","Marcos Gomes de Souza Paes","VAN TKS 2025 H2","UBH0C98"],["Sara Brenda da Costa Cordeiro Brites","Thiago Cardoso Rabelo Souza","VAN TKS 2026","UCG3D62"],["Marcos Daniel Juventino dos Santos","João Paulo da Silva Magalhães","VAN TKS 2026","UCG3D72"],["Mariana de Oliveira Marques","Yghor Oliveira Nascimento","VAN TKS 2026","UCG3D70"],["Rayane Silva da Cruz","Alex Santos da Silva","VAN TKS 2026","UCG3D67"],["Wesley Leite Fernandes","Gabriel Prata Rodrigues","VAN TKS 2026","UCG3D60"],["Gilson da Silva Santos Pereira","Valdirnei de Oliveira Santos","VAN VAMOS 2026","TZV1E69"],["Robson Batista de Souza Junior","Fabricio Souza Ferreira Ribeiro","VAN VAMOS 2026","TZV1E71"],["Nicolas Ribeiro dos Santos","Ryann Leodoro","VAN VAMOS 2026","UAH5I08"],["Carlos Henrique Nunes Barreto","Daniel Domingos de Freitas Junior","VUC LM 2026","UCJ7D82"],["Kaio de Oliveira virgolino (dia 16)","Daniel Carlos Cerqueira","","","Daniel Carlos Sirqueira"],["Dayana Pereira Cordeiro","Joffre Luiz Fernandes Gandra Mesquita","","","Joffre mesquita gandra"],["Thayna Melo de Oliveira","Marcio Roberto Gomes Bensi"],["Thallys de Souza Camara","Igor da Penha Lopes"],["Livia Ribeiro","Joao Vitor da Silva Machado"]];
+ const next=[],used=new Set();
+ for(const [name,driverName,modal,plate,alias] of pairs){
+ const matches=state.drivers.filter(d=>[driverName,alias].filter(Boolean).some(n=>norm(n)===norm(d.name)));
+ if(matches.length!==1)throw Error('helper driver match: '+driverName);
+ const d=matches[0];const candidates=state.helpers.filter(h=>h.driver===d.id&&!used.has(h.id)&&(norm(h.name)===norm(name)||norm(h.name)===norm(name)+'a'));
+ const h=candidates[0]||{id:crypto.randomUUID()};used.add(h.id);
+ next.push({...h,name,driver:d.id,sourceDriver:d.name,modal:modal||h.modal||'',plate:plate||h.plate||'',updatedAt:new Date().toISOString()});
+ }
+ state.helpers=next;Core.validate(state);
+ const rev=Number(q.rows[0].revision)+1;
+ await c.query('UPDATE decargo_state SET revision=$1,state=$2::jsonb,updated_at=now() WHERE id=1',[rev,JSON.stringify(state)]);
+ await appendAudit(c,'maintenance','server',Core.auditChanges(old,state),rev,batch);
+ console.log('Helper reconciliation completed: '+next.length+' links');
+ });
+}
+
+app.listen(Number(process.env.PORT)||10000,'0.0.0.0',()=>{console.log('DECARGO 2.2');setupAccounts().then(async active=>{console.log(active?'Contas DECARGO prontas':'Aguardando configuração administrativa; acesso anterior mantido');try{await reconcileHelpersOnce()}catch(e){console.error('Helper reconciliation skipped:',e.message)}}).catch(e=>console.error('Contas indisponíveis',e.code||'configuração'))});
