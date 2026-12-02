@@ -51,7 +51,7 @@ def parse(data):
                 code=n[1].upper(); orig=o[2].upper(); cyc=cycle(o[1])
                 if not nums or any(not 1<=v<=18 for v in nums): warnings.append(f'{code}: cluster não reconhecido.')
                 if not modal: warnings.append(f'{code}: veículo não reconhecido.')
-                driver = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .764<=x<.86 and top<=sy<bottom))
+                driver = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .755<=x<.86 and top<=sy<bottom))
                 driver = re.sub(r'\bID\s*\d+\b', '', driver, flags=re.I).strip()
                 if re.fullmatch(r'[-—]+|não informado|sem motorista',driver,re.I): driver=''
                 rows.append(dict(driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1))
