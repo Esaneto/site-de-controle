@@ -26,6 +26,12 @@ for name in ['pdf.min.mjs','pdf.worker.min.mjs']:
 for folder in ['cmaps','standard_fonts','wasm']:
     if (pdfroot/folder).is_dir():
         shutil.copytree(pdfroot/folder,pdfout/folder,dirs_exist_ok=True)
+# Bundle OCR scripts locally; language model is downloaded by the worker.
+ocrout=out/'ocr';ocrout.mkdir(exist_ok=True)
+for name in ['tesseract.min.js','worker.min.js']:
+    shutil.copyfile(pathlib.Path('node_modules/tesseract.js/dist')/name,ocrout/name)
+for f in pathlib.Path('node_modules/tesseract.js-core').glob('*.wasm*'):
+    shutil.copyfile(f,ocrout/f.name)
 # Inline the two app scripts so a cached HTML document never mixes versions.
 index=out/'index.html'
 html=index.read_text()
