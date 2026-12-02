@@ -265,7 +265,8 @@ $('pdfFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.va
 /* Wave screenshot import: image stays on the device. */
 let waveDraft=[],waveSort='vaga',waveContext=null,waveBusy=false;
 function openWaveImage(){
- show('Importar ondas por imagem','<p>Selecione o print do Mercado Livre. Serão lidas as vagas rosa-claro e cruzadas com a escala selecionada.</p><p>'+esc(shortDate(date)+' · '+sh(shift)?.name)+'</p><input type="file" accept="image/*" onchange="readWaveImage(this.files[0])"><p class="muted">Confira os resultados antes de salvar.</p><div id="err" class="error"></div>');
+ if(waveContext?.date===date&&waveContext?.shift===shift&&waveDraft.length){renderWaveDraft();return}
+ show('Ondas','<p>Selecione uma ou mais imagens. As rotas sem onda continuam aguardando.</p><p>'+esc(shortDate(date)+' · '+sh(shift)?.name)+'</p><input type="file" accept="image/*" multiple onchange="readWaveImages(this.files)"><p class="muted">Confira os resultados antes de salvar.</p><div id="err" class="error"></div>');
 }
 function waveTiles(canvas){
  const w=canvas.width,h=canvas.height,px=canvas.getContext('2d').getImageData(0,0,w,h).data,mask=new Uint8Array(w*h),out=[];
@@ -281,15 +282,16 @@ function waveTiles(canvas){
 function waveCrop(canvas,x,y,w,h,scale=3){
  const c=document.createElement('canvas');c.width=Math.ceil(w*scale)+20;c.height=Math.ceil(h*scale)+20;const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);g.drawImage(canvas,x,y,w,h,10,10,w*scale,h*scale);return c;
 }
-async function readWaveImage(file){
- if(!file||waveBusy)return;waveBusy=true;waveContext={date,shift};waveDraft=[];let worker;
+async function readWaveImages(files){
+ if(waveBusy||!files?.length)return;waveBusy=true;if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=[];}let worker;const failures=[];
  try{
  show('Analisando imagem','<p id="waveProgress">Preparando leitor de imagem…</p>');
+ for(const file of Array.from(files)){try{
  const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas'),scale=Math.min(1,2000/Math.max(bitmap.width,bitmap.height));canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
  const tiles=waveTiles(canvas);if(!tiles.length)throw Error('Nenhuma vaga rosa-claro reconhecida. Use uma captura nítida do layout.');
  if(tiles.length>200)throw Error('Imagem muito extensa. Importe menos ondas por vez.');
  if(!window.Tesseract)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./ocr/tesseract.min.js';s.onload=resolve;s.onerror=()=>reject(Error('Leitor de imagem indisponível.'));document.head.appendChild(s)});
- worker=await window.Tesseract.createWorker('eng',1,{workerPath:new URL('./ocr/worker.min.js',location.href).href,corePath:new URL('./ocr/',location.href).href});
+ if(!worker)worker=await window.Tesseract.createWorker('eng',1,{workerPath:new URL('./ocr/worker.min.js',location.href).href,corePath:new URL('./ocr/',location.href).href});
  await worker.setParameters({tessedit_pageseg_mode:'11'});
  const left=Math.max(30,Math.min(...tiles.map(t=>t.x))-5),header=waveCrop(canvas,0,0,left,canvas.height,2);
  const hres=await worker.recognize(header,{}, {text:true,blocks:true});
@@ -300,9 +302,10 @@ async function readWaveImage(file){
  const crop=waveCrop(canvas,t.x+2,t.y+2,t.w-4,t.h-4,4),result=await worker.recognize(crop),lines=result.data.text.trim().split(/\n+/).map(s=>s.replace(/\s/g,'').toUpperCase()).filter(Boolean);
  const slot=lines[0]?.match(/^\d{1,3}$/)?.[0]||'',code=lines.slice(1).join('').match(/^[A-Z]{1,3}\d{1,3}$/)?.[0]||'';
  const wave=heads.filter(h=>h.y<=t.y+t.h/2).pop()?.n||'';
- waveDraft.push({wave:String(wave),slot,code});
+ const row={wave:String(wave),slot,code};if(!code||!waveDraft.some(r=>r.code===code&&r.wave===row.wave&&r.slot===slot))waveDraft.push(row);
  }
- renderWaveDraft();
+ }catch(e){failures.push(file.name+': '+e.message)}}
+ renderWaveDraft();if(failures.length)toast(failures.length+' imagem(ns) não lida(s). Adicione novamente se necessário.');
  }catch(e){show('Não foi possível ler a imagem','<p class="notice warning">'+esc(e.message)+'</p><button onclick="openWaveImage()">Tentar novamente</button>')}finally{if(worker)await worker.terminate().catch(()=>{});waveBusy=false}
 }
 function waveRoute(code){const matches=db.routes.filter(r=>r.date===waveContext.date&&r.shiftId===waveContext.shift&&r.status!=='cancelled'&&norm(r.code)===norm(code));return matches.length===1?matches[0]:null}
@@ -311,15 +314,15 @@ function waveOrdered(){return waveDraft.map((r,i)=>({...r,i})).sort((a,b)=>Numbe
 function editWave(i,k,v){waveDraft[i][k]=v.trim().toUpperCase();const e=$('waveDriver'+i);if(e)e.textContent=waveDriver(waveRoute(waveDraft[i].code))}
 function renderWaveDraft(){
  let last=null;const rows=waveOrdered().map(r=>{const heading=r.wave!==last?'<h3>Onda '+esc(r.wave||'a conferir')+'</h3>':'';last=r.wave;return heading+'<div class="card" style="margin:6px 0"><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px"><label>Onda<input inputmode="numeric" value="'+esc(r.wave)+'" oninput="editWave('+r.i+',\'wave\',this.value)"></label><label>Vaga<input inputmode="numeric" value="'+esc(r.slot)+'" oninput="editWave('+r.i+',\'slot\',this.value)"></label><label>Rota<input value="'+esc(r.code)+'" oninput="editWave('+r.i+',\'code\',this.value)"></label></div><strong id="waveDriver'+r.i+'">'+esc(waveDriver(waveRoute(r.code)))+'</strong><button class="ghost" onclick="waveDraft.splice('+r.i+',1);renderWaveDraft()">Remover</button></div>'}).join('');
- show('Conferir ondas','<p>'+waveDraft.length+' vagas detectadas · '+esc(shortDate(waveContext.date))+'</p><p>Confira os códigos e números. Rotas não encontradas não serão alteradas.</p><div class="two"><button onclick="waveSort=\'vaga\';renderWaveDraft()">Por vaga</button><button onclick="waveSort=\'rota\';renderWaveDraft()">Por rota</button></div>'+rows+'<button onclick="waveDraft.push({wave:\'\',slot:\'\',code:\'\'});renderWaveDraft()">+ Adicionar vaga</button><button class="primary" onclick="saveWaveDraft()">Salvar vagas e ondas</button><button onclick="copyWaveDraft()">Copiar texto das ondas</button><div id="err" class="error"></div>');
+ show('Ondas','<p>'+waveDraft.length+' vagas detectadas · '+esc(shortDate(waveContext.date))+'</p><label>Adicionar imagens</label><input type="file" accept="image/*" multiple onchange="readWaveImages(this.files)"><p class="muted">Rotas sem onda continuam aguardando.</p><div class="two"><button onclick="waveSort=\'vaga\';renderWaveDraft()">Por vaga</button><button onclick="waveSort=\'rota\';renderWaveDraft()">Por rota</button></div>'+rows+'<button onclick="waveDraft.push({wave:\'\',slot:\'\',code:\'\'});renderWaveDraft()">+ Adicionar vaga</button><button class="primary" onclick="saveWaveDraft()">Salvar vagas e ondas</button><button onclick="copyWaveDraft()">Copiar texto das ondas</button><div id="err" class="error"></div>');
 }
 function waveText(){let last=null;return waveOrdered().map(r=>{const head=r.wave!==last?'🌊 ONDA '+(r.wave||'a conferir')+'\n':'';last=r.wave;return head+'Vaga '+r.slot+' · '+r.code+' — '+waveDriver(waveRoute(r.code))}).join('\n')}
 async function copyWaveDraft(){try{await navigator.clipboard.writeText(waveText());toast('Ondas copiadas')}catch{show('Texto das ondas','<textarea readonly style="width:100%;min-height:300px">'+esc(waveText())+'</textarea><button onclick="renderWaveDraft()">Voltar</button>')}}
 function saveWaveDraft(){
  const old=clone(db),seen=new Set(),slots=new Set();let saved=0;const pending=[];
  try{for(const r of waveDraft){const target=waveRoute(r.code),key=r.wave+'|'+r.slot;if(!target||!/^\d+$/.test(r.wave)||Number(r.wave)<1||!/^\d+$/.test(r.slot)||Number(r.slot)<1||seen.has(target.id)||slots.has(key)){pending.push(r.code||'Rota ilegível');continue}seen.add(target.id);slots.add(key);target.vaga=r.slot;target.wave=Number(r.wave);event(target,'importação onda','Onda '+r.wave+' · Vaga '+r.slot);saved++}
- if(!saved)throw Error('Nenhuma rota válida para atualizar. Confira os códigos e a escala.');
- if(!confirm('Atualizar '+saved+' rotas? '+pending.length+' pendentes serão ignoradas.')){db=old;return}
- SyncCore.validate(db);if(!persist())throw Error('Não foi possível salvar.');render();toast(saved+' vagas atualizadas');if(pending.length)alert('Pendentes: '+pending.join(', '));
+ if(!saved){db=old;return toast('Nenhuma vaga nova para salvar. As demais rotas continuam aguardando.')}
+ 
+ SyncCore.validate(db);if(!persist())throw Error('Não foi possível salvar.');render();toast(saved+' vagas atualizadas');if(pending.length)toast(saved+' vagas atualizadas · '+pending.length+' não reconhecidas');
  }catch(e){db=old;error(e.message)}
 }
