@@ -221,14 +221,15 @@ function confirmScaleImport(){
  if(historical&&ctx.date>today())return error('Não é possível registrar viagem concluída em data futura.');
  const completedAt=historical&&ctx.completionTime?new Date(ctx.date+'T'+ctx.completionTime+':00-03:00').toISOString():'';
  if(completedAt&&Date.parse(completedAt)>Date.now())return error('Horário de encerramento no futuro.');
- const old=clone(db),seen=new Set(),used=new Set(),targets=new Set();let imported=0,skipped=0;
+ const old=clone(db),seen=new Set(),used=new Set(),targets=new Set();let imported=0,skipped=0;const issues=[];
  try{
   for(const r of chosen){
+   const snapshot=clone(db),usedBefore=new Set(used),targetsBefore=new Set(targets);try{
    const code=r.code.trim().toUpperCase();if(!code||seen.has(norm(code)))throw Error('Rota vazia ou repetida: '+code);seen.add(norm(code));
-   const mapped=SyncCore.scaleRegions(r.regions,db.regions);if(!mapped.regionIds.length||mapped.unknown.length)throw Error(code+': confira as regiões.');
+   const mapped=SyncCore.scaleRegions(r.regions,db.regions);if(!mapped.regionIds.length||mapped.unknown.length)issues.push(code+': região pendente — confira depois.');
    
-   const rowStatus=!r.driverName&&!r.driverId?'vacant':status;const d=rowStatus==='vacant'?null:driver(r.driverId);if(rowStatus!=='vacant'&&!d)throw Error(code+': selecione o motorista cadastrado.');
-   if(d&&used.has(d.id)&&!historical)throw Error('Motorista repetido na escala: '+d.name);if(d)used.add(d.id);
+   let rowStatus=status;let d=status==='vacant'?null:driver(r.driverId);if(!d){rowStatus='vacant';if(r.driverName)issues.push(code+': motorista '+r.driverName+' pendente.');}
+   if(d&&used.has(d.id)&&!historical){issues.push(code+': motorista repetido; importada sem atribuição.');d=null;rowStatus='vacant';}
    if(r.targetKind==='ambiguous')throw Error(code+': escolha a rota correspondente ou criar nova.');
    const exact=SyncCore.matchScaleRoute({...r,code,modal:''},db.routes,{date:ctx.date,shiftId:ctx.shift});
    let existing=r.targetId?get(db.routes,r.targetId):exact.kind==='code'?get(db.routes,exact.id):null;
@@ -241,20 +242,22 @@ function confirmScaleImport(){
     if(existing.driverId&&existing.status!=='to_assign'&&existing.status!=='assigned'&&!historical){skipped++;continue}
     if(existing.driverId&&existing.status===status&&!historical){skipped++;continue}if(existing.driverId&&existing.status==='assigned'&&status==='to_assign'){skipped++;continue}
    }
-   if(d&&!historical&&!eligible(d,ctx.date,existing?.id))throw Error(code+': '+(restriction(d,ctx.date,existing?.id)||'Driver indisponível.'));
+   if(d&&!historical&&!eligible(d,ctx.date,existing?.id)){issues.push(code+': '+(restriction(d,ctx.date,existing?.id)||'Motorista indisponível')+'; sem atribuição.');d=null;rowStatus='vacant';}if(existing?.driverId&&!d){skipped++;continue}if(d)used.add(d.id);
    const route=existing||{id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:'',notes:'',late:false,createdAt:now(),events:[]};
    if(!existing||!route.regionIds?.length){route.regionIds=mapped.regionIds;route.regionNames=mapped.regionIds.map(reg)}if(!route.planModal)route.planModal=r.modal.trim();if(!route.planRegionText)route.planRegionText=r.regionText||r.regions;
    Object.assign(route,{driverId:d?.id||'',driverName:d?.name||'',driverNick:d?.nick||'',plate:d?.plate||'',modalName:d?mod(d.modal):'',status:rowStatus});
    if(historical&&d){route.completedDate=ctx.date;route.completedAt=completedAt;route.completionTimeUnknown=!completedAt}
    event(route,'importação escala',r.driverName||'Sem motorista');event(route,'status',rowStatus);
    if(historical&&d&&completedAt)route.events[route.events.length-1].at=completedAt;
-   if(!existing)db.routes.push(route);imported++;
+   if(!d&&r.driverName)route.notes=[route.notes,'Motorista informado no PDF: '+r.driverName].filter(Boolean).join(' | ');
+   if(!existing)db.routes.push(route);SyncCore.validate(db);imported++;
+   }catch(e){db=snapshot;used.clear();for(const id of usedBefore)used.add(id);targets.clear();for(const id of targetsBefore)targets.add(id);skipped++;issues.push((r.code||'Rota sem código')+': '+e.message);}
   }
-  if(!imported){db=old;return error('Nenhuma rota nova ou atualizável. As '+skipped+' rotas existentes foram preservadas.')}
-  SyncCore.validate(db);if(!confirm('Importar '+imported+' rota(s) em '+sh(ctx.shift).name+' · '+shortDate(ctx.date)+' como '+st(status).name+'? '+skipped+' registro(s) existente(s) serão preservados.')){db=old;return}
+  if(!imported){db=old;return error('Nenhuma rota nova ou atualizável. '+skipped+' preservadas ou pendentes. '+issues.join(' | '))}
+  SyncCore.validate(db);if(!confirm('Importar '+imported+' rota(s) em '+sh(ctx.shift).name+' · '+shortDate(ctx.date)+' como '+st(status).name+'? '+skipped+' registro(s) preservado(s) ou não importado(s).'+(issues.length?'\n\nPendências:\n'+issues.join('\n'):''))){db=old;return}
   if(!storePrevious(old))throw Error('Não foi possível guardar a cópia de segurança.');
   if(!persist())throw Error('Não foi possível salvar a escala.');
-  closeSheet();date=ctx.date;shift=ctx.shift;filter='all';search='';render();toast(imported+' rotas importadas · '+skipped+' preservadas');
+  closeSheet();date=ctx.date;shift=ctx.shift;filter='all';search='';render();toast(imported+' rotas importadas · '+skipped+' preservadas ou pendentes');if(issues.length)alert('Importação concluída. Pendências:\n'+issues.join('\n'));
  }catch(e){db=old;error(e.message)}
 }
 $('pdfFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';readPlanPDF(f)});
