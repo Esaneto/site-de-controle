@@ -192,7 +192,7 @@ function scaleMatchInfo(r,i){
 function switchPlanCodeMode(mode){pullPlan();planContext.codeMode=mode;for(const r of planRows)if(r.newCode&&r.originalCode)r.code=mode==='original'?r.originalCode:r.newCode;if(hasScaleDrivers())prepareScaleMatches();renderPlan()}
 function switchPlanCycle(id){planContext.shift=id;loadParsedPlan()}
 function changePlanDate(v){if(v){pullPlan();planContext.date=v;if(hasScaleDrivers())prepareScaleMatches();renderPlan()}}
-function hasScaleDrivers(){return planContext?.parsed?.layout==='escala'}
+function hasScaleDrivers(){return (planContext?.parsed?.layout==='escala'||planContext?.parsed?.rows?.some(r=>r.driverName))}
 function changeImportStatus(v){planContext.importStatus=v;pullPlan();renderPlan()}
 function planHeader(){
  const p=planContext.parsed;if(!p)return '';
@@ -220,7 +220,7 @@ function confirmScaleImport(){
    const code=r.code.trim().toUpperCase();if(!code||seen.has(norm(code)))throw Error('Rota vazia ou repetida: '+code);seen.add(norm(code));
    const mapped=SyncCore.scaleRegions(r.regions,db.regions);if(!mapped.regionIds.length||mapped.unknown.length)throw Error(code+': confira as regiões.');
    
-   const d=status==='vacant'?null:driver(r.driverId);if(status!=='vacant'&&!d)throw Error(code+': selecione o motorista cadastrado.');
+   const rowStatus=!r.driverName&&!r.driverId?'vacant':status;const d=rowStatus==='vacant'?null:driver(r.driverId);if(rowStatus!=='vacant'&&!d)throw Error(code+': selecione o motorista cadastrado.');
    if(d&&used.has(d.id)&&!historical)throw Error('Motorista repetido na escala: '+d.name);if(d)used.add(d.id);
    if(r.targetKind==='ambiguous')throw Error(code+': escolha a rota correspondente ou criar nova.');
    const exact=SyncCore.matchScaleRoute({...r,code,modal:''},db.routes,{date:ctx.date,shiftId:ctx.shift});
@@ -237,10 +237,10 @@ function confirmScaleImport(){
    if(d&&!historical&&!eligible(d,ctx.date,existing?.id))throw Error(code+': '+(restriction(d,ctx.date,existing?.id)||'Driver indisponível.'));
    const route=existing||{id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:'',notes:'',late:false,createdAt:now(),events:[]};
    if(!existing||!route.regionIds?.length){route.regionIds=mapped.regionIds;route.regionNames=mapped.regionIds.map(reg)}if(!route.planModal)route.planModal=r.modal.trim();if(!route.planRegionText)route.planRegionText=r.regionText||r.regions;
-   Object.assign(route,{driverId:d?.id||'',driverName:d?.name||'',driverNick:d?.nick||'',plate:d?.plate||'',modalName:d?mod(d.modal):'',status});
-   if(historical){route.completedDate=ctx.date;route.completedAt=completedAt;route.completionTimeUnknown=!completedAt}
-   event(route,'importação escala',r.driverName||'Sem motorista');event(route,'status',status);
-   if(historical&&completedAt)route.events[route.events.length-1].at=completedAt;
+   Object.assign(route,{driverId:d?.id||'',driverName:d?.name||'',driverNick:d?.nick||'',plate:d?.plate||'',modalName:d?mod(d.modal):'',status:rowStatus});
+   if(historical&&d){route.completedDate=ctx.date;route.completedAt=completedAt;route.completionTimeUnknown=!completedAt}
+   event(route,'importação escala',r.driverName||'Sem motorista');event(route,'status',rowStatus);
+   if(historical&&d&&completedAt)route.events[route.events.length-1].at=completedAt;
    if(!existing)db.routes.push(route);imported++;
   }
   if(!imported){db=old;return error('Nenhuma rota nova ou atualizável. As '+skipped+' rotas existentes foram preservadas.')}
