@@ -162,11 +162,36 @@ async function readPlanPDF(f){
 function loadParsedPlan(){
  const p=planContext.parsed,cycle=String(sh(planContext.shift)?.name||planContext.shift).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1');
  planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:planContext.codeMode==='original'?x.originalCode:x.code,originalCode:x.originalCode,newCode:x.code,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
+ if(hasScaleDrivers())prepareScaleMatches();
  renderPlan();
 }
-function switchPlanCodeMode(mode){pullPlan();planContext.codeMode=mode;for(const r of planRows)if(r.newCode&&r.originalCode)r.code=mode==='original'?r.originalCode:r.newCode;renderPlan()}
+function prepareScaleMatches(){
+ const ctx={date:planContext.date,shiftId:planContext.shift},claims=new Map();
+ for(const r of planRows){
+  const mapped=SyncCore.scaleRegions(r.regions,db.regions);r.regionIds=mapped.regionIds;
+  const m=SyncCore.matchScaleRoute({...r,modal:''},db.routes,ctx),existing= m.kind==='code'?get(db.routes,m.id):null;
+  if(r.driverName&&!r.manualDriver)r.driverId=SyncCore.matchScaleDriver(r.driverName,db.drivers,{driverId:existing?.driverId})||'';
+  const target=SyncCore.matchScaleRoute(r,db.routes,ctx);r.targetId=target.id;r.targetKind=target.kind;r.targetOptions=target.ids||[];
+  if(target.id){if(!claims.has(target.id))claims.set(target.id,[]);claims.get(target.id).push(r)}
+ }
+ for(const [id,rows] of claims){if(rows.length<2)continue;const exact=rows.filter(r=>r.targetKind==='code');for(const r of rows)if(exact.length!==1||r!==exact[0]){r.targetId='';r.targetKind='ambiguous';r.targetOptions=[id]}}
+}
+function chooseScaleDriver(i,id){pullPlan();planRows[i].driverId=id;planRows[i].manualDriver=true;prepareScaleMatches();renderPlan()}
+function chooseScaleTarget(i,id){planRows[i].targetId=id==='new'?'':id;planRows[i].targetKind=id==='new'?'new':id?'manual':'ambiguous'}
+function scaleMatchInfo(r,i){
+ const d=driver(r.driverId),target=get(db.routes,r.targetId);
+ const candidates=(r.targetOptions||[]).map(id=>get(db.routes,id)).filter(Boolean);
+ return '<div style="font-weight:650">'+esc(r.driverName||'Sem motorista')+'</div>'+
+ (d&&norm(d.name)!==norm(r.driverName)?'<small style="display:block;color:var(--green)">Cadastro: '+esc(d.name)+'</small>':'')+
+ ((!d&&planContext.importStatus!=='vacant')?'<label>Motorista cadastrado</label><select onchange="chooseScaleDriver('+i+',this.value)">'+options(db.drivers,r.driverId,'Escolha o driver')+'</select>':'')+
+ (target?'<small style="display:block;color:var(--green)">Vincular à rota existente '+esc(target.code||'sem código')+(r.targetKind==='suggested'?' · regiões e modal compatíveis':'')+'</small>':'')+
+ (target&&target.driverId&&target.driverId!==r.driverId?'<p class="notice warning">Já possui outro driver; será preservada.</p>':'')+
+ (r.targetKind==='ambiguous'?'<label>Mais de uma correspondência de rota: escolha</label><select onchange="chooseScaleTarget('+i+',this.value)"><option value="">Conferir rota</option>'+candidates.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.code+' · '+t.regionNames.join(' / '))+'</option>').join('')+'<option value="new">Criar rota nova</option></select>':'')+
+ (r.regionText?'<small class="muted">Original: '+esc(r.regionText)+'</small>':'');
+}
+function switchPlanCodeMode(mode){pullPlan();planContext.codeMode=mode;for(const r of planRows)if(r.newCode&&r.originalCode)r.code=mode==='original'?r.originalCode:r.newCode;if(hasScaleDrivers())prepareScaleMatches();renderPlan()}
 function switchPlanCycle(id){planContext.shift=id;loadParsedPlan()}
-function changePlanDate(v){if(v)planContext.date=v}
+function changePlanDate(v){if(v){pullPlan();planContext.date=v;if(hasScaleDrivers())prepareScaleMatches();renderPlan()}}
 function hasScaleDrivers(){return planContext?.parsed?.layout==='escala'}
 function changeImportStatus(v){planContext.importStatus=v;pullPlan();renderPlan()}
 function planHeader(){
@@ -177,7 +202,7 @@ function planHeader(){
 }
 function renderPlan(){
  const existing=r=>db.routes.some(x=>x.date===planContext.date&&x.shiftId===planContext.shift&&x.status!=='cancelled'&&(norm(x.code)===norm(r.code)||(r.originalCode&&r.newCode&&x.planOriginalCode===r.originalCode&&x.planNewCode===r.newCode)));
- show('Importar planejamento',planHeader()+(planRows.length?'<button class="primary" onclick="confirmPlan()">Importar '+planRows.length+' rotas</button>':'<p class="notice warning">Nenhuma rota corresponde a este ciclo.</p>')+planRows.map((r,i)=>'<div class="card" style="margin:6px 0;padding:9px"><div class="row" style="align-items:center;justify-content:space-between"><strong>'+esc(r.code)+'</strong><small class="muted">'+(existing(r)?'Já cadastrada':hasScaleDrivers()?(r.driverId?'Driver reconhecido':'Conferir driver'):'Sem driver')+'</small></div><div>'+esc(r.regions||'Região não identificada')+'</div><small>'+esc(r.modal||'Modal não identificado')+'</small>'+ (hasScaleDrivers()?'<div style="font-weight:650">'+esc(r.driverName||'Sem motorista')+'</div>'+(!r.driverId&&planContext.importStatus!=='vacant'?'<label>Motorista cadastrado</label><select id="pd'+i+'" onchange="planRows['+i+'].driverId=this.value">'+options(db.drivers,r.driverId,'Escolha o driver')+'</select>':'')+(r.regionText?'<small class="muted">Original: '+esc(r.regionText)+'</small>':''):'')+'<details '+(!r.regions?'open':'')+'><summary style="font-size:12px;color:var(--muted)">Editar, se necessário</summary><label class="choice"><input type="checkbox" '+(r.include?'checked':'')+' onchange="planRows['+i+'].include=this.checked"> Incluir esta rota</label><div class="two"><div>'+field('pc'+i,'Rota',r.code)+'</div><div>'+field('pm'+i,'Modal indicado',r.modal)+'</div></div>'+field('pr'+i,'Cidades / regiões',r.regions)+'</details></div>').join('')+'<div id="err" class="error"></div>'+(planRows.length?'<button class="primary" onclick="confirmPlan()">Confirmar importação</button>':''));
+ show('Importar planejamento',planHeader()+(planRows.length?'<button class="primary" onclick="confirmPlan()">Importar '+planRows.length+' rotas</button>':'<p class="notice warning">Nenhuma rota corresponde a este ciclo.</p>')+planRows.map((r,i)=>'<div class="card" style="margin:6px 0;padding:9px"><div class="row" style="align-items:center;justify-content:space-between"><strong>'+esc(r.code)+'</strong><small class="muted">'+(existing(r)?'Já cadastrada':hasScaleDrivers()?(r.driverId?'Driver reconhecido':'Conferir driver'):'Sem driver')+'</small></div><div>'+esc(r.regions||'Região não identificada')+'</div><small>'+esc(r.modal||'Modal não identificado')+'</small>'+(hasScaleDrivers()?scaleMatchInfo(r,i):'')+'<details '+(!r.regions?'open':'')+'><summary style="font-size:12px;color:var(--muted)">Editar, se necessário</summary><label class="choice"><input type="checkbox" '+(r.include?'checked':'')+' onchange="planRows['+i+'].include=this.checked"> Incluir esta rota</label><div class="two"><div>'+field('pc'+i,'Rota',r.code)+'</div><div>'+field('pm'+i,'Modal indicado',r.modal)+'</div></div>'+field('pr'+i,'Cidades / regiões',r.regions)+'</details></div>').join('')+'<div id="err" class="error"></div>'+(planRows.length?'<button class="primary" onclick="confirmPlan()">Confirmar importação</button>':''));
 }
 function pullPlan(){planRows.forEach((r,i)=>{r.code=val('pc'+i);r.modal=val('pm'+i);r.regions=val('pr'+i)})}
 function confirmPlan(){if(hasScaleDrivers())return confirmScaleImport();if(!planContext||!db.shifts.some(s=>s.id===planContext.shift&&!s.inactive))return error('Ciclo não disponível.');pullPlan();const chosen=planRows.filter(r=>r.include),seen=new Set(),created=[];if(!chosen.length)return error('Selecione pelo menos uma rota.');const old=clone(db);try{for(const r of chosen){const code=r.code.trim().toUpperCase();if(!code)throw Error('Informe todas as rotas.');const key=norm(code);if(seen.has(key))throw Error('Rota duplicada na conferência: '+code);seen.add(key);const existing=db.routes.find(x=>x.date===planContext.date&&x.shiftId===planContext.shift&&x.status!=='cancelled'&&(norm(x.code)===key||(r.originalCode&&r.newCode&&x.planOriginalCode===r.originalCode&&x.planNewCode===r.newCode)));if(existing)continue;const names=r.regions.split('/').map(x=>x.trim()).filter(Boolean),regionIds=[];for(const name of names){const g=db.regions.find(x=>norm(x.name)===norm(name)||norm(x.whatsapp)===norm(name));if(!g)throw Error(code+': região não cadastrada: '+name);if(!regionIds.includes(g.id))regionIds.push(g.id)}if(!regionIds.length)throw Error(code+': informe as cidades/regiões.');let route={id:uid(),date:planContext.date,shiftId:planContext.shift,shiftName:sh(planContext.shift).name,code,vaga:'',regionIds,regionNames:regionIds.map(reg),planModal:r.modal.trim(),planOriginalCode:r.originalCode||'',planNewCode:r.newCode||'',notes:'',driverId:'',driverName:'',driverNick:'',plate:'',modalName:'',status:'vacant',late:false,createdAt:now(),events:[]};event(route,'importação planejamento','vacant');created.push(route)}if(!created.length)return error('Todas as rotas selecionadas já existem.');db.routes.push(...created);SyncCore.validate(db);if(!persist())throw Error('Falha ao salvar as rotas.');closeSheet();date=planContext.date;shift=planContext.shift;filter='all';search='';render();toast(created.length+' rotas importadas · '+(chosen.length-created.length)+' já existentes')}catch(e){db=old;error(e.message)}}
@@ -189,7 +214,7 @@ function confirmScaleImport(){
  if(historical&&ctx.date>today())return error('Não é possível registrar viagem concluída em data futura.');
  const completedAt=historical&&ctx.completionTime?new Date(ctx.date+'T'+ctx.completionTime+':00-03:00').toISOString():'';
  if(completedAt&&Date.parse(completedAt)>Date.now())return error('Horário de encerramento no futuro.');
- const old=clone(db),seen=new Set(),used=new Set();let imported=0,skipped=0;
+ const old=clone(db),seen=new Set(),used=new Set(),targets=new Set();let imported=0,skipped=0;
  try{
   for(const r of chosen){
    const code=r.code.trim().toUpperCase();if(!code||seen.has(norm(code)))throw Error('Rota vazia ou repetida: '+code);seen.add(norm(code));
@@ -197,15 +222,21 @@ function confirmScaleImport(){
    
    const d=status==='vacant'?null:driver(r.driverId);if(status!=='vacant'&&!d)throw Error(code+': selecione o motorista cadastrado.');
    if(d&&used.has(d.id)&&!historical)throw Error('Motorista repetido na escala: '+d.name);if(d)used.add(d.id);
-   let existing=db.routes.find(x=>x.date===ctx.date&&x.shiftId===ctx.shift&&x.status!=='cancelled'&&norm(x.code)===norm(code));
+   if(r.targetKind==='ambiguous')throw Error(code+': escolha a rota correspondente ou criar nova.');
+   const exact=SyncCore.matchScaleRoute({...r,code,modal:''},db.routes,{date:ctx.date,shiftId:ctx.shift});
+   let existing=r.targetId?get(db.routes,r.targetId):exact.kind==='code'?get(db.routes,exact.id):null;
+   if(r.targetId&&(!existing||existing.date!==ctx.date||existing.shiftId!==ctx.shift||existing.status==='cancelled'))throw Error(code+': rota correspondente mudou; reabra o PDF.');
+   if(exact.kind==='code'&&existing&&exact.id!==existing.id)throw Error(code+': código já corresponde a outra rota.');
+   if(existing&&targets.has(existing.id))throw Error(code+': duas linhas apontam para a mesma rota.');
+   if(existing)targets.add(existing.id);
    if(existing){
     if(terminal(existing.status)||existing.driverId&&existing.driverId!==d?.id||existing.driverId&&status==='vacant'){skipped++;continue}
     if(existing.driverId&&existing.status!=='to_assign'&&existing.status!=='assigned'&&!historical){skipped++;continue}
-    if(existing.driverId&&existing.status===status&&!historical){skipped++;continue}
+    if(existing.driverId&&existing.status===status&&!historical){skipped++;continue}if(existing.driverId&&existing.status==='assigned'&&status==='to_assign'){skipped++;continue}
    }
    if(d&&!historical&&!eligible(d,ctx.date,existing?.id))throw Error(code+': '+(restriction(d,ctx.date,existing?.id)||'Driver indisponível.'));
    const route=existing||{id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:'',notes:'',late:false,createdAt:now(),events:[]};
-   if(!existing){route.regionIds=mapped.regionIds;route.regionNames=mapped.regionIds.map(reg);route.planModal=r.modal.trim();route.planRegionText=r.regionText||r.regions}
+   if(!existing||!route.regionIds?.length){route.regionIds=mapped.regionIds;route.regionNames=mapped.regionIds.map(reg)}if(!route.planModal)route.planModal=r.modal.trim();if(!route.planRegionText)route.planRegionText=r.regionText||r.regions;
    Object.assign(route,{driverId:d?.id||'',driverName:d?.name||'',driverNick:d?.nick||'',plate:d?.plate||'',modalName:d?mod(d.modal):'',status});
    if(historical){route.completedDate=ctx.date;route.completedAt=completedAt;route.completionTimeUnknown=!completedAt}
    event(route,'importação escala',r.driverName||'Sem motorista');event(route,'status',status);
