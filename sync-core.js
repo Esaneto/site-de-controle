@@ -113,7 +113,7 @@ function matchScaleDriver(name,drivers,context={}){
  const exact=drivers.filter(d=>[d.name,d.nick].some(x=>x&&tokens(x).join(' ')===n.join(' ')));
  if(exact.length===1)return exact[0].id;
  if(exact.length>1)return exact.find(d=>d.id===context.driverId)?.id||null;
- if(n.length<2)return null;
+ if(n.length<2){const matches=drivers.filter(d=>!d.inactive&&[d.name,d.nick].some(x=>tokens(x).includes(n[0])));return matches.length===1?matches[0].id:null;}
  const candidates=drivers.filter(d=>[d.name,d.nick].some(x=>{const t=tokens(x);return t.length>=n.length&&n.every((v,i)=>n.indexOf(v)<i||t.filter(w=>w===v).length>=n.filter(w=>w===v).length)}));
  return candidates.length===1?candidates[0].id:candidates.find(d=>d.id===context.driverId)?.id||null;
 }
