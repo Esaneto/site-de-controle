@@ -106,10 +106,28 @@ function scaleRegions(text,regions){
  for(const [label,id] of [['cardoso','g6'],['sao francisco de itabapoana','g4'],['travessao','g1'],['dores de macabu','g1'],['tres vendas','g1'],['sao joaquim','g6']])if(regions.some(r=>r.id===id)&&!map.has(label))map.set(label,id);
  const ids=[],unknown=[];for(const t of String(text||'').split(/\s*[/;,+]\s*/).filter(Boolean)){const id=map.get(key(t));if(id){if(!ids.includes(id))ids.push(id)}else unknown.push(t)}return {regionIds:ids,unknown};
 }
-function matchScaleDriver(name,drivers){
- const clean=x=>norm(x).replace(/\s+[-–—]\s+(?:vuc|hr|pp|van|utilitario)\b.*$/,'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
- const n=clean(name);if(!n)return null;
- const found=drivers.filter(d=>clean(d.name)===n||d.nick&&clean(d.nick)===n);return found.length===1?found[0].id:null;
+function matchScaleDriver(name,drivers,context={}){
+ const tokens=x=>norm(x).replace(/\s+[-–—]\s+(?:vuc|hr|pp|van|utilitario)\b.*$/,'').replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(t=>t&&!['de','da','do','das','dos','e'].includes(t));
+ const n=tokens(name);if(!n.length)return null;
+ const exact=drivers.filter(d=>[d.name,d.nick].some(x=>x&&tokens(x).join(' ')===n.join(' ')));
+ if(exact.length===1)return exact[0].id;
+ if(exact.length>1)return exact.find(d=>d.id===context.driverId)?.id||null;
+ if(n.length<2)return null;
+ const candidates=drivers.filter(d=>[d.name,d.nick].some(x=>{const t=tokens(x);return t.length>=n.length&&n.every((v,i)=>n.indexOf(v)<i||t.filter(w=>w===v).length>=n.filter(w=>w===v).length)}));
+ return candidates.length===1?candidates[0].id:candidates.find(d=>d.id===context.driverId)?.id||null;
+}
+function matchScaleRoute(row,routes,context={}){
+ const code=x=>norm(x).replace(/^(?:cpm|am1?|pm1?|sd1?)[_-]/,'').replace(/[_-](?:cpm|am1?|pm1?|sd1?)$/,'').replace(/\s/g,'');
+ const codes=new Set([row.code,row.originalCode,row.newCode].filter(Boolean).map(code));const pool=routes.filter(r=>r.date===context.date&&r.shiftId===context.shiftId&&r.status!=='cancelled');
+ const exact=pool.filter(r=>[r.code,r.planOriginalCode,r.planNewCode].filter(Boolean).some(x=>codes.has(code(x))));
+ if(exact.length===1)return {id:exact[0].id,kind:'code'};
+ if(exact.length>1)return {id:'',kind:'ambiguous',ids:exact.map(r=>r.id)};
+ const regions=[...new Set(row.regionIds||[])].sort().join('|');
+ const family=x=>{const n=norm(x);return /utilit|fiorino/.test(n)?'util':/\bvan/.test(n)?'van':/\bvuc|\bhr\b/.test(n)?'vuc':/passeio|carro/.test(n)?'car':/\bmoto/.test(n)?'moto':''};
+ const m=family(row.modal);
+ if(!regions||!m)return {id:'',kind:'new'};
+ const compatible=pool.filter(r=>!terminal(r.status)&&(!r.driverId||r.driverId===row.driverId)&&[...new Set(r.regionIds||[])].sort().join('|')===regions&&family(r.planModal||r.modalName)===m);
+ return compatible.length===1?{id:compatible[0].id,kind:'suggested'}:compatible.length>1?{id:'',kind:'ambiguous',ids:compatible.map(r=>r.id)}:{id:'',kind:'new'};
 }
 function parseScalePages(pages,regions){
  const rows=[],warnings=[];let date='',sourceCycle='',modal='',header=null;
@@ -152,5 +170,5 @@ function auditChanges(before,after){
  if(!equal(before?.backupLog,after?.backupLog)&&after?.backupLog?.length>(before?.backupLog?.length||0))list.push({entity:'backup',id:'backup',label:'Importação de backup',action:'Importação',fields:[],before:null,after:sanitize(after.backupLog.slice(before?.backupLog?.length||0))});
  return list;
 }
- return {auditChanges,validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,scaleRegions,matchScaleDriver,rowsFromTextItems,terminal,collections};
+ return {auditChanges,validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,scaleRegions,matchScaleDriver,matchScaleRoute,rowsFromTextItems,terminal,collections};
 });
