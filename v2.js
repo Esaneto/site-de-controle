@@ -265,6 +265,7 @@ $('pdfFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.va
 /* Wave screenshot import: image stays on the device. */
 let waveDraft=[],waveSort='vaga',waveContext=null,waveBusy=false;
 function openWaveImage(){
+ if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled'&&Number(r.wave)>0&&r.vaga).map(r=>({wave:String(r.wave),slot:String(r.vaga),code:r.code}));}
  if(waveContext?.date===date&&waveContext?.shift===shift&&waveDraft.length){renderWaveDraft();return}
  show('Ondas','<p>Selecione uma ou mais imagens. As rotas sem onda continuam aguardando.</p><p>'+esc(shortDate(date)+' · '+sh(shift)?.name)+'</p><input type="file" accept="image/*" multiple onchange="readWaveImages(this.files)"><p class="muted">Confira os resultados antes de salvar.</p><div id="err" class="error"></div>');
 }
@@ -283,7 +284,7 @@ function waveCrop(canvas,x,y,w,h,scale=3){
  const c=document.createElement('canvas');c.width=Math.ceil(w*scale)+20;c.height=Math.ceil(h*scale)+20;const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);g.drawImage(canvas,x,y,w,h,10,10,w*scale,h*scale);return c;
 }
 async function readWaveImages(files){
- if(waveBusy||!files?.length)return;waveBusy=true;if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=[];}let worker;const failures=[];
+ if(waveBusy||!files?.length)return;waveBusy=true;if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled'&&Number(r.wave)>0&&r.vaga).map(r=>({wave:String(r.wave),slot:String(r.vaga),code:r.code}));}let worker;const failures=[];
  try{
  show('Analisando imagem','<p id="waveProgress">Preparando leitor de imagem…</p>');
  for(const file of Array.from(files)){try{
@@ -302,7 +303,7 @@ async function readWaveImages(files){
  const crop=waveCrop(canvas,t.x+2,t.y+2,t.w-4,t.h-4,4),result=await worker.recognize(crop),lines=result.data.text.trim().split(/\n+/).map(s=>s.replace(/\s/g,'').toUpperCase()).filter(Boolean);
  const slot=lines[0]?.match(/^\d{1,3}$/)?.[0]||'',code=lines.slice(1).join('').match(/^[A-Z]{1,3}\d{1,3}$/)?.[0]||'';
  const wave=heads.filter(h=>h.y<=t.y+t.h/2).pop()?.n||'';
- const row={wave:String(wave),slot,code};if(!code||!waveDraft.some(r=>r.code===code&&r.wave===row.wave&&r.slot===slot))waveDraft.push(row);
+ const row={wave:String(wave),slot,code};const previous=code?waveDraft.findIndex(r=>norm(r.code)===norm(code)):-1;if(previous<0)waveDraft.push(row);else if(row.wave&&row.slot)waveDraft[previous]=row;
  }
  }catch(e){failures.push(file.name+': '+e.message)}}
  renderWaveDraft();if(failures.length)toast(failures.length+' imagem(ns) não lida(s). Adicione novamente se necessário.');
