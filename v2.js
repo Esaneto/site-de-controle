@@ -178,12 +178,19 @@ function prepareScaleMatches(){
 }
 function chooseScaleDriver(i,id){pullPlan();planRows[i].driverId=id;planRows[i].manualDriver=true;prepareScaleMatches();renderPlan()}
 function chooseScaleTarget(i,id){planRows[i].targetId=id==='new'?'':id;planRows[i].targetKind=id==='new'?'new':id?'manual':'ambiguous'}
+function planDriverResults(i,q){
+ const terms=norm(q).split(/\s+/).filter(Boolean);
+ if(!terms.length)return '<small class="muted">Digite parte do nome para pesquisar.</small>';
+ const matches=db.drivers.filter(d=>!d.inactive&&terms.every(t=>norm((d.name||'')+' '+(d.nick||'')).includes(t)));
+ return matches.slice(0,12).map(d=>'<button type="button" style="display:block;width:100%;text-align:left;margin:4px 0" data-driver="'+esc(d.id)+'" onclick="chooseScaleDriver('+i+',this.dataset.driver)">'+esc(d.name)+(d.nick?' · '+esc(d.nick):'')+'</button>').join('')+(matches.length>12?'<small>Refine a pesquisa para ver mais resultados.</small>':!matches.length?'<small>Nenhum motorista encontrado. Tente outro nome.</small>':'');
+}
+function filterPlanDrivers(i,q){const el=document.getElementById('driverResults'+i);if(el)el.innerHTML=planDriverResults(i,q)}
 function scaleMatchInfo(r,i){
  const d=driver(r.driverId),target=get(db.routes,r.targetId);
  const candidates=(r.targetOptions||[]).map(id=>get(db.routes,id)).filter(Boolean);
  return '<div style="font-weight:650">'+esc(r.driverName||'Sem motorista')+'</div>'+
  (d&&norm(d.name)!==norm(r.driverName)?'<small style="display:block;color:var(--green)">Cadastro: '+esc(d.name)+'</small>':'')+
- ((!d&&planContext.importStatus!=='vacant')?'<label>Motorista cadastrado</label><select onchange="chooseScaleDriver('+i+',this.value)">'+options(db.drivers,r.driverId,'Escolha o driver')+'</select>':'')+
+ (planContext.importStatus!=='vacant'?'<details '+(!d&&r.driverName?'open':'')+'><summary>'+ (d?'Trocar motorista': 'Buscar motorista')+'</summary><label>Digite nome ou apelido</label><input type="search" autocomplete="off" id="driverSearch'+i+'" value="'+esc(d?'':r.driverName||'')+'" oninput="filterPlanDrivers('+i+',this.value)" placeholder="Buscar motorista"><div id="driverResults'+i+'">'+planDriverResults(i,d?'':r.driverName||'')+'</div></details>':'')+
  (target?'<small style="display:block;color:var(--green)">Vincular à rota existente '+esc(target.code||'sem código')+(r.targetKind==='suggested'?' · regiões e modal compatíveis':'')+'</small>':'')+
  (target&&target.driverId&&target.driverId!==r.driverId?'<p class="notice warning">Já possui outro driver; será preservada.</p>':'')+
  (r.targetKind==='ambiguous'?'<label>Mais de uma correspondência de rota: escolha</label><select onchange="chooseScaleTarget('+i+',this.value)"><option value="">Conferir rota</option>'+candidates.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.code+' · '+t.regionNames.join(' / '))+'</option>').join('')+'<option value="new">Criar rota nova</option></select>':'')+
