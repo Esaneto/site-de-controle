@@ -49,6 +49,19 @@ def parse(data):
                 else: warnings.append(f'Página {page.number+1}: rota {o[2]} sem correspondência.')
             pairs.sort(key=lambda a:a[0])
             page_counts.append(len(pairs))
+            # The printed table may split one row at a page boundary. Continue the
+            # preceding row instead of creating a phantom route or dropping its text.
+            if page.number>0 and rows and rows[-1]['page']==page.number and pairs:
+                before_first=pairs[0][0]-14
+                preceding=[(x,sy,t) for x,sy,t in spans if 65<=sy<before_first]
+                for field,lo,hi in [('cityText',.12,.215),('neighborhoodText',.215,.359),('modal',.359,.440)]:
+                    more=clean(' '.join(t for x,sy,t in sorted(preceding,key=lambda v:(v[1],v[0])) if lo<=x<hi))
+                    if more:
+                        # The next page may start with a repeated header; it should
+                        # never be merged into the previous route.
+                        if field=='modal' and more.lower() in ('modal','veículo'): continue
+                        rows[-1][field]=clean((rows[-1].get(field,'')+' '+more).strip())
+
             for i,(y,o,n) in enumerate(pairs):
                 top=(pairs[i-1][0]+y)/2 if i else y-14
                 bottom=(pairs[i+1][0]+y)/2 if i+1<len(pairs) else y+14
