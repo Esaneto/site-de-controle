@@ -1,5 +1,6 @@
 'use strict';
 const express=require('express'),{Pool}=require('pg'),crypto=require('node:crypto'),path=require('node:path'),Core=require('./sync-core.js');
+const Roster=require('./roster-reconcile.js');
 const app=express(),bootstrapPassword=process.env.DECARGO_ADMIN_PASSWORD||'',legacyKey=process.env.DECARGO_ACCESS_KEY||'',url=process.env.DATABASE_URL||'',configured=!!url;
 const pool=configured?new Pool({connectionString:url,max:4,connectionTimeoutMillis:10000,idleTimeoutMillis:30000}):null;
 app.disable('x-powered-by');app.set('trust proxy',1);
@@ -115,6 +116,28 @@ async function reconcilePreferencesOnce(){const batch='driver-preferences-2026-1
 
 async function mergeConfirmedDrivers(){return transaction(async c=>{const q=await c.query('SELECT revision,state FROM decargo_state WHERE id=1 FOR UPDATE');if(!q.rowCount)return;const old=q.rows[0].state,state=JSON.parse(JSON.stringify(old)),key=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ');let merged=0;for(const [short,full] of [['Miguel Ferreira','Miguel Ferreira Medeiros'],['Valtair dos Santos','Valtair dos Santos Ferreira'],['João Paulo da Silva','João Paulo da Silva Magalhães'],['João Vitor da Silva Machado','João Vitor da Silva Machado']]){const group=state.drivers.filter(d=>[key(short),key(full)].includes(key(d.name)));if(!group.length)continue;const keep=group.find(d=>key(d.name)===key(full))||group[0];if(short===full&&group.length>1&&!group.every(d=>d.phone&&d.phone===keep.phone))continue;keep.name=full;for(const d of group.filter(d=>d.id!==keep.id)){for(const k of ['phone','plate','modal','nick','cycle'])if(!keep[k]&&d[k])keep[k]=d[k];for(const k of ['regions','notes'])if(d[k]&&d[k]!==keep[k])keep[k]=[keep[k],d[k]].filter(Boolean).join('; ');keep.blocked=!!(keep.blocked||d.blocked);keep.review=!!(keep.review||d.review);for(const k of ['routes','helpers','folgas'])for(const item of state[k]||[])for(const f of ['driverId','driver','sourceDriver'])if(item[f]===d.id)item[f]=keep.id;state.drivers=state.drivers.filter(x=>x.id!==d.id);merged++} }const changes=Core.auditChanges(old,state);if(!changes.length)return;Core.validate(state);const rev=Number(q.rows[0].revision)+1;await c.query('UPDATE decargo_state SET revision=$1,state=$2::jsonb,updated_at=now() WHERE id=1',[rev,JSON.stringify(state)]);await appendAudit(c,'maintenance','server',changes,rev,'confirmed-driver-merge-2026-12-03');console.log('Confirmed drivers merged: '+merged)})}
 
+async function applyAuthoritativeRoster(){
+ const raw=process.env.DECARGO_ROSTER_SNAPSHOT_20261203;
+ if(!raw)return;
+ let payload;
+ try{payload=JSON.parse(raw)}catch(e){throw Error('Official roster environment payload is not valid JSON')}
+ const batch='authoritative-lista-de-carros-2026-12-03-v1';
+ return transaction(async c=>{
+  const q=await c.query('SELECT revision,state FROM decargo_state WHERE id=1 FOR UPDATE');
+  if(!q.rowCount)throw Error('No production state to reconcile');
+  const before=q.rows[0].state;
+  if(before.settings?.authoritativeRoster==='LISTA DE CARROS 2026-12-03'){
+   console.log('Official roster already applied. No changes needed.');
+   return;
+  }
+  const {state,report}=Roster.reconcile(before,payload);
+  const revision=Number(q.rows[0].revision)+1;
+  await c.query('UPDATE decargo_state SET revision=$1,state=$2::jsonb,updated_at=now() WHERE id=1',[revision,JSON.stringify(state)]);
+  await appendAudit(c,'maintenance','server',Core.auditChanges(before,state),revision,batch);
+  console.log('OFFICIAL_ROSTER_APPLIED '+JSON.stringify(report));
+ });
+}
+
 async function inspectDriverDuplicates(){const q=await pool.query('SELECT state FROM decargo_state WHERE id=1');if(!q.rowCount)return;const ds=q.rows[0].state.drivers||[];const tokens=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z ]/g,' ').split(/\s+/).filter(t=>t&&!['de','da','do','dos','das','e'].includes(t));const pairs=[];for(let i=0;i<ds.length;i++)for(let j=i+1;j<ds.length;j++){const a=ds[i],b=ds[j],x=tokens(a.name),y=tokens(b.name),short=x.length<=y.length?x:y,long=x.length<=y.length?y:x;if(short.length<2||short[0]!==long[0]||!short.every(t=>long.includes(t)))continue;pairs.push({a:a.name,b:b.name,samePlate:!!a.plate&&a.plate===b.plate,samePhone:!!a.phone&&a.phone===b.phone})}console.log('Driver duplicate review: '+JSON.stringify({total:ds.length,pairs}));}
 
-app.listen(Number(process.env.PORT)||10000,'0.0.0.0',()=>{console.log('DECARGO 2.2');setupAccounts().then(async active=>{console.log(active?'Contas DECARGO prontas':'Aguardando configuração administrativa; acesso anterior mantido');try{await mergeConfirmedDrivers()}catch(e){console.error('Confirmed driver merge failed:',e.message)}try{await reconcileHelpersOnce()}catch(e){console.error('Helper reconciliation skipped:',e.message)}try{await reconcilePreferencesOnce()}catch(e){console.error('Preferences reconciliation skipped:',e.message)}try{await inspectDriverDuplicates()}catch(e){console.error('Driver duplicate review failed:',e.message)}}).catch(e=>console.error('Contas indisponíveis',e.code||'configuração'))});
+app.listen(Number(process.env.PORT)||10000,'0.0.0.0',()=>{console.log('DECARGO 2.2');setupAccounts().then(async active=>{console.log(active?'Contas DECARGO prontas':'Aguardando configuração administrativa; acesso anterior mantido');try{await mergeConfirmedDrivers()}catch(e){console.error('Confirmed driver merge failed:',e.message)}try{await reconcileHelpersOnce()}catch(e){console.error('Helper reconciliation skipped:',e.message)}try{await reconcilePreferencesOnce()}catch(e){console.error('Preferences reconciliation skipped:',e.message)}try{await applyAuthoritativeRoster()}catch(e){console.error('OFFICIAL_ROSTER_FAILED:',e.message)}try{await inspectDriverDuplicates()}catch(e){console.error('Driver duplicate review failed:',e.message)}}).catch(e=>console.error('Contas indisponíveis',e.code||'configuração'))});
