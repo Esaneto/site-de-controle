@@ -221,3 +221,11 @@ test('planilha define placa/modal mesmo duplicados e preserva nome mais completo
  assert.equal(r.next.helpers[0].driver,'val');
  assert.ok(r.summary.removed.includes('Nome Ausente'));
 });
+
+test('PDF de planejamento nunca vira escala genérica que mistura código e destino',()=>{
+ assert.match(v2,/const recognizedPlanning=fixed\.rows\?\.length/);
+ assert.match(v2,/parsed=recognizedPlanning\?fixed:scale/);
+ assert.match(v2,/if\(recognizedPlanning\)parsed\.reader='decargo'/);
+ assert.match(v2,/parsed\.reader==='decargo'&&result\.layout==='planejamento'/);
+ assert.match(v2,/planPdfAssessment\(planContext\?\.parsed\)/);
+});
