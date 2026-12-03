@@ -266,8 +266,11 @@ $('pdfFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.va
 let waveDraft=[],waveSort='vaga',waveContext=null,waveBusy=false;
 function openWaveImage(){
  if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled'&&Number(r.wave)>0&&r.vaga).map(r=>({wave:String(r.wave),slot:String(r.vaga),code:r.code}));}
- if(waveContext?.date===date&&waveContext?.shift===shift&&waveDraft.length){renderWaveDraft();return}
- show('Ondas','<p>Selecione uma ou mais imagens. As rotas sem onda continuam aguardando.</p><p>'+esc(shortDate(date)+' · '+sh(shift)?.name)+'</p><input type="file" accept="image/*,application/pdf,.pdf" multiple onchange="readWaveImages(this.files)"><p class="muted">Confira os resultados antes de salvar.</p><div id="err" class="error"></div>');
+ // Open the phone photo picker immediately; keep PDFs available as an alternative.
+ const picker=document.createElement('input');picker.type='file';picker.accept='image/*';picker.multiple=true;
+ picker.style.position='fixed';picker.style.opacity='0';picker.style.pointerEvents='none';document.body.appendChild(picker);
+ picker.addEventListener('change',()=>{const files=Array.from(picker.files||[]);picker.remove();if(files.length)readWaveImages(files);else if(waveDraft.length)renderWaveDraft();},{once:true});
+ picker.addEventListener('cancel',()=>picker.remove(),{once:true});picker.click();
 }
 function waveCrop(canvas,x,y,w,h,scale=3){
  const c=document.createElement('canvas');c.width=Math.ceil(w*scale)+20;c.height=Math.ceil(h*scale)+20;const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);g.drawImage(canvas,x,y,w,h,10,10,w*scale,h*scale);return c;
@@ -306,7 +309,7 @@ async function readWaveImages(files){
  await worker.setParameters({tessedit_pageseg_mode:'11',tessedit_char_whitelist:''});
  const known=[...new Set(db.routes.filter(r=>r.date===waveContext.date&&r.shiftId===waveContext.shift&&r.status!=='cancelled').map(r=>String(r.code||'').toUpperCase().replace(/\s+/g,'')).filter(Boolean))];
  if(!known.length)throw Error('Não há rotas cadastradas nesta data e ciclo. Importe a escala primeiro.');
- const passes=[],found=new Map(),warnings=[];
+ const passes=[],allWords=[],found=new Map(),warnings=[];
  async function scan(x,y,w,h,mode,gray=false){
   const crop=waveCrop(canvas,x,y,w,h,2.5);
   if(gray){const g=crop.getContext('2d'),im=g.getImageData(0,0,crop.width,crop.height);for(let i=0;i<im.data.length;i+=4){const v=Math.min(255,Math.max(0,(Math.min(im.data[i],im.data[i+1],im.data[i+2])-95)*2+112));im.data[i]=im.data[i+1]=im.data[i+2]=v}g.putImageData(im,0,0)}
@@ -317,7 +320,7 @@ async function readWaveImages(files){
    if(!w.bbox)continue;
    words.push({text:w.text,x:x+((w.bbox.x0+w.bbox.x1)/2-10)/2.5,y:y+((w.bbox.y0+w.bbox.y1)/2-10)/2.5,h:(w.bbox.y1-w.bbox.y0)/2.5,width:(w.bbox.x1-w.bbox.x0)/2.5,confidence:w.confidence});
   }
-  if(words.length)passes.push(WaveReader.detect(words,known,{width:canvas.width}));
+  if(words.length){allWords.push(...words);passes.push(WaveReader.detect(words,known,{width:canvas.width}));}
  }
  // Multiple segmentation modes and crops recover both spreadsheet-like rows
  // and card-style images without assuming a particular column order.
@@ -335,12 +338,24 @@ async function readWaveImages(files){
   const left=Math.max(0,x-45),right=Math.min(canvas.width,x+strip+45);
   await scan(left,0,right-left,canvas.height,6,true);
  }
+ // Merge recognized words from overlapping crops into a single spatial page.
+ // This lets an "Onda 3" label from one crop govern dock cells read in another.
+ const merged=[];
+ for(const w of allWords.sort((a,b)=>(b.confidence||0)-(a.confidence||0))){
+  if(!merged.some(m=>norm(m.text)===norm(w.text)&&Math.abs(m.x-w.x)<Math.max(5,Math.min(m.width,w.width)*.38)&&Math.abs(m.y-w.y)<Math.max(5,Math.min(m.h,w.h)*.6)))merged.push(w);
+ }
+ const combined=WaveReader.detect(merged,known,{width:canvas.width});
+ passes.unshift(combined);
+ // Prefer complete dock-grid assignments from the merged page over isolated
+ // OCR crops, which lack the wave heading or neighboring slot numbers.
+ const completeCombined=new Map(combined.rows.filter(r=>r.wave&&r.slot).map(r=>[r.code,r]));
  // Consolidate OCR passes by agreement. Conflicting complete readings are not applied.
  const observations=new Map();
  for(const pass of passes)for(const row of pass.rows){
   const list=observations.get(row.code)||[];list.push(row);observations.set(row.code,list);
  }
  for(const [code,readings] of observations){
+  if(completeCombined.has(code)){found.set(code,completeCombined.get(code));continue}
   const waves=[...new Set(readings.map(r=>r.wave).filter(Boolean))];
   const slots=[...new Set(readings.map(r=>r.slot).filter(Boolean))];
   const wave=waves.length===1?waves[0]:'';
@@ -369,7 +384,7 @@ function editWave(i,k,v){waveDraft[i][k]=v.trim().toUpperCase();const e=$('waveD
 function renderWaveDraft(){
  let last=null;const rows=waveOrdered().map(r=>{const heading=r.wave!==last?'<h3>Onda '+esc(r.wave||'a conferir')+'</h3>':'';last=r.wave;return heading+'<div class="card" style="margin:6px 0"><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px"><label>Onda<input inputmode="numeric" value="'+esc(r.wave)+'" oninput="editWave('+r.i+',\'wave\',this.value)"></label><label>Vaga<input inputmode="numeric" value="'+esc(r.slot)+'" oninput="editWave('+r.i+',\'slot\',this.value)"></label><label>Rota<input value="'+esc(r.code)+'" oninput="editWave('+r.i+',\'code\',this.value)"></label></div><strong id="waveDriver'+r.i+'">'+esc(waveDriver(waveRoute(r.code)))+'</strong><button class="ghost" onclick="waveDraft.splice('+r.i+',1);renderWaveDraft()">Remover</button></div>'}).join('');
  const complete=waveDraft.filter(r=>/^\d+$/.test(r.wave)&&/^\d+$/.test(r.slot)&&waveRoute(r.code)).length;
- show('Ondas','<p><b>'+complete+' de '+waveDraft.length+' rotas prontas</b> · '+esc(shortDate(waveContext.date))+'</p>'+(complete<waveDraft.length?'<p class="notice warning">'+(waveDraft.length-complete)+' registro(s) precisam de conferência. Corrija onda, vaga ou rota antes de salvar.</p>':'')+'<label>Adicionar imagens</label><input type="file" accept="image/*,application/pdf,.pdf" multiple onchange="readWaveImages(this.files)"><p class="muted">Rotas sem onda continuam aguardando.</p><div class="two"><button onclick="waveSort=\'vaga\';renderWaveDraft()">Por vaga</button><button onclick="waveSort=\'rota\';renderWaveDraft()">Por rota</button></div>'+rows+'<button onclick="waveDraft.push({wave:\'\',slot:\'\',code:\'\'});renderWaveDraft()">+ Adicionar vaga</button><button class="primary" onclick="saveWaveDraft()">Salvar vagas e ondas</button><button onclick="copyWaveDraft()">Copiar texto das ondas</button><div id="err" class="error"></div>');
+ show('Ondas','<p><b>'+complete+' de '+waveDraft.length+' rotas prontas</b> · '+esc(shortDate(waveContext.date))+'</p>'+(complete<waveDraft.length?'<p class="notice warning">'+(waveDraft.length-complete)+' registro(s) precisam de conferência. Corrija onda, vaga ou rota antes de salvar.</p>':'')+'<label>Adicionar imagens</label><input type="file" accept="image/*" multiple onchange="readWaveImages(this.files)"><details><summary>Importar PDF em vez de imagem</summary><input type="file" accept="application/pdf,.pdf" multiple onchange="readWaveImages(this.files)"></details><p class="muted">Rotas sem onda continuam aguardando.</p><div class="two"><button onclick="waveSort=\'vaga\';renderWaveDraft()">Por vaga</button><button onclick="waveSort=\'rota\';renderWaveDraft()">Por rota</button></div>'+rows+'<button onclick="waveDraft.push({wave:\'\',slot:\'\',code:\'\'});renderWaveDraft()">+ Adicionar vaga</button><button class="primary" onclick="saveWaveDraft()">Salvar vagas e ondas</button><button onclick="copyWaveDraft()">Copiar texto das ondas</button><div id="err" class="error"></div>');
 }
 function waveText(){let last=null;return waveOrdered().map(r=>{const head=r.wave!==last?'🌊 ONDA '+(r.wave||'a conferir')+'\n':'';last=r.wave;return head+'Vaga '+r.slot+' · '+r.code+' — '+waveDriver(waveRoute(r.code))}).join('\n')}
 async function copyWaveDraft(){try{await navigator.clipboard.writeText(waveText());toast('Ondas copiadas')}catch{show('Texto das ondas','<textarea readonly style="width:100%;min-height:300px">'+esc(waveText())+'</textarea><button onclick="renderWaveDraft()">Voltar</button>')}}
