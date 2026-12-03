@@ -1,7 +1,7 @@
 import pathlib, shutil, struct, zlib, sys, subprocess
 subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--target', '.pdfdeps', 'PyMuPDF==1.26.7'], check=True)
 out=pathlib.Path('public');out.mkdir(exist_ok=True)
-for name in ['index.html','manifest.webmanifest','icon.svg','sync-core.js','v2.js']:
+for name in ['index.html','manifest.webmanifest','icon.svg','sync-core.js','v2.js','ui-refresh.css']:
     shutil.copyfile(name,out/name)
 def png(n):
     def px(x,y):
