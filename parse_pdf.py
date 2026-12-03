@@ -54,7 +54,10 @@ def parse(data):
                 driver = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .755<=x<.85 and top<=sy<bottom))
                 driver = re.sub(r'\bID\s*\d+\b', '', driver, flags=re.I).strip()
                 if re.fullmatch(r'[-—]+|não informado|sem motorista',driver,re.I): driver=''
-                rows.append(dict(driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1))
+                city = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .12<=x<.215 and top<=sy<bottom))
+                city = re.sub(r'[\x00-\x1f]', '', city)
+                neighborhoods = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .215<=x<.359 and top<=sy<bottom))
+                rows.append(dict(cityText=city,neighborhoodText=neighborhoods,driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1))
     if not rows: return dict(rows=[],pages=pages,date=date,warnings=warnings)
     return dict(rows=rows,layout=next(iter(layouts)) if len(layouts)==1 else 'misto' if layouts else '',date=date,warnings=warnings)
 
