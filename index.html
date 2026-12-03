@@ -23,20 +23,33 @@ function availabilityModalGroup(d){
  return 'utilitario';
 }
 function availableForOperation(day=date){
- // A driver working an unfinished AM/PM/SD/CPM route is not available for another cycle.
- // Completion must be explicitly registered; merely leaving the dock is not enough.
- return freeDrivers(day).filter(d=>!activePlate(d.plate,null,d.id)).sort((a,b)=>(a.nick||a.name).localeCompare(b.nick||b.name,'pt-BR'));
+ // Availability is scoped to the operation day, across ALL shifts (AM, PM, SD, CPM...).
+ // An old unfinished record must not hide a driver from today's list.
+ const busy=new Set(db.routes.filter(r=>r.date===day&&r.driverId&&!terminal(r.status)).map(r=>r.driverId));
+ const plates=new Set(db.routes.filter(r=>r.date===day&&r.driverId&&!terminal(r.status)).map(r=>routePlate(r)).filter(Boolean));
+ return db.drivers.filter(d=>d.active&&!d.blocked&&!isOff(d.id,day)&&!busy.has(d.id)&&(!plateKey(d.plate)||!plates.has(plateKey(d.plate))))
+  .sort((a,b)=>(a.nick||a.name).localeCompare(b.nick||b.name,'pt-BR'));
+}
+function availabilityText(day=date){
+ const groups=[['vuc','🚚 VUC'],['van','🚐 VAN'],['utilitario','🚗 UTILITÁRIOS']];
+ const available=availableForOperation(day);
+ return '📋 MOTORISTAS DISPONÍVEIS — '+shortDate(day)+'\n'+available.length+' motorista(s) disponível(is)\n\n'+
+ groups.map(([id,title])=>{
+  const people=available.filter(d=>availabilityModalGroup(d)===id);
+  return title+' ('+people.length+')\n'+(people.length?people.map(d=>'• '+(d.nick||d.name)+' — '+(mod(d.modal)||d.modalName||'Modal não informado')).join('\n'):'Nenhum disponível');
+ }).join('\n\n');
 }
 function showAvailability(){
  const groups=[['vuc','🚚','VUC'],['van','🚐','Van'],['utilitario','🚗','Utilitários']];
  const available=availableForOperation();
- const body='<p class="muted">Disponíveis em '+esc(shortDate(date))+' · '+available.length+' motorista(s). Motoristas com rota não finalizada em qualquer ciclo permanecem ocupados.</p>'+
+ const body='<p class="muted">Disponíveis em '+esc(shortDate(date))+' · '+available.length+' motorista(s). Considera todos os ciclos do dia; uma rota aberta mantém o motorista indisponível.</p>'+
  groups.map(([id,emoji,label])=>{
   const drivers=available.filter(d=>availabilityModalGroup(d)===id);
   return '<section class="availability-group"><h3>'+emoji+' '+label+' <small>('+drivers.length+')</small></h3>'+
   (drivers.length?drivers.map(d=>'<div class="availability-person"><strong>'+esc(d.nick||d.name)+'</strong><small>'+esc(mod(d.modal)||d.modalName||'Modal não informado')+'</small></div>').join(''):'<p class="muted">Nenhum disponível</p>')+'</section>';
  }).join('');
- show('Disponibilidade de motoristas',body);
+ show('Disponibilidade de motoristas',body+'<button class="primary" onclick="copyText(availabilityText())">📋 Copiar disponibilidade</button>'+
+ (window.Android?.shareText?'<button class="menuaction" onclick="Android.shareText(availabilityText())">Compartilhar no grupo</button>':''));
 }
 
 function eligible(d,day=date,except=null){return driverFree(d,day,except)&&!activePlate(d.plate,except,d.id)}
