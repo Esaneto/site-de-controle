@@ -305,7 +305,7 @@ $('pdfFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.va
 /* Wave screenshot import: image stays on the device. */
 let waveDraft=[],waveSort='vaga',waveContext=null,waveBusy=false;
 function openWaveImage(){
- if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled'&&Number(r.wave)>0&&r.vaga).map(r=>({wave:String(r.wave),slot:String(r.vaga),code:r.code}));}
+ if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled'&&Number(r.wave)>0).map(r=>({wave:String(r.wave),slot:String(r.vaga||''),code:r.code}));}
  // Open the phone photo picker immediately; keep PDFs available as an alternative.
  const picker=document.createElement('input');picker.type='file';picker.accept='image/*';picker.multiple=true;
  picker.style.position='fixed';picker.style.opacity='0';picker.style.pointerEvents='none';document.body.appendChild(picker);
@@ -316,7 +316,7 @@ function waveCrop(canvas,x,y,w,h,scale=3){
  const c=document.createElement('canvas');c.width=Math.ceil(w*scale)+20;c.height=Math.ceil(h*scale)+20;const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,c.width,c.height);g.drawImage(canvas,x,y,w,h,10,10,w*scale,h*scale);return c;
 }
 async function readWaveImages(files){
- if(waveBusy||!files?.length)return;waveBusy=true;if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled'&&Number(r.wave)>0&&r.vaga).map(r=>({wave:String(r.wave),slot:String(r.vaga),code:r.code}));}let worker;const failures=[];
+ if(waveBusy||!files?.length)return;waveBusy=true;if(!waveContext||waveContext.date!==date||waveContext.shift!==shift){waveContext={date,shift};waveDraft=db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled'&&Number(r.wave)>0).map(r=>({wave:String(r.wave),slot:String(r.vaga||''),code:r.code}));}let worker;const failures=[];
  try{
  show('Analisando imagem','<p id="waveProgress">Preparando leitor de imagem…</p>');
  const imageFiles=[];
@@ -423,17 +423,38 @@ function waveOrdered(){return waveDraft.map((r,i)=>({...r,i})).sort((a,b)=>Numbe
 function editWave(i,k,v){waveDraft[i][k]=v.trim().toUpperCase();const e=$('waveDriver'+i);if(e)e.textContent=waveDriver(waveRoute(waveDraft[i].code))}
 function renderWaveDraft(){
  let last=null;const rows=waveOrdered().map(r=>{const heading=r.wave!==last?'<h3>Onda '+esc(r.wave||'a conferir')+'</h3>':'';last=r.wave;return heading+'<div class="card" style="margin:6px 0"><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px"><label>Onda<input inputmode="numeric" value="'+esc(r.wave)+'" oninput="editWave('+r.i+',\'wave\',this.value)"></label><label>Vaga<input inputmode="numeric" value="'+esc(r.slot)+'" oninput="editWave('+r.i+',\'slot\',this.value)"></label><label>Rota<input value="'+esc(r.code)+'" oninput="editWave('+r.i+',\'code\',this.value)"></label></div><strong id="waveDriver'+r.i+'">'+esc(waveDriver(waveRoute(r.code)))+'</strong><button class="ghost" onclick="waveDraft.splice('+r.i+',1);renderWaveDraft()">Remover</button></div>'}).join('');
- const complete=waveDraft.filter(r=>/^\d+$/.test(r.wave)&&/^\d+$/.test(r.slot)&&waveRoute(r.code)).length;
- show('Ondas','<p><b>'+complete+' de '+waveDraft.length+' rotas prontas</b> · '+esc(shortDate(waveContext.date))+'</p>'+(complete<waveDraft.length?'<p class="notice warning">'+(waveDraft.length-complete)+' registro(s) precisam de conferência. Corrija onda, vaga ou rota antes de salvar.</p>':'')+'<label>Adicionar imagens</label><input type="file" accept="image/*" multiple onchange="readWaveImages(this.files)"><details><summary>Importar PDF em vez de imagem</summary><input type="file" accept="application/pdf,.pdf" multiple onchange="readWaveImages(this.files)"></details><p class="muted">Rotas sem onda continuam aguardando.</p><div class="two"><button onclick="waveSort=\'vaga\';renderWaveDraft()">Por vaga</button><button onclick="waveSort=\'rota\';renderWaveDraft()">Por rota</button></div>'+rows+'<button onclick="waveDraft.push({wave:\'\',slot:\'\',code:\'\'});renderWaveDraft()">+ Adicionar vaga</button><button class="primary" onclick="saveWaveDraft()">Salvar vagas e ondas</button><button onclick="copyWaveDraft()">Copiar texto das ondas</button><div id="err" class="error"></div>');
+ const complete=waveDraft.filter(r=>/^\d+$/.test(r.wave)&&waveRoute(r.code)).length;const missingSlots=waveDraft.filter(r=>/^\d+$/.test(r.wave)&&waveRoute(r.code)&&!/^\d+$/.test(r.slot)).length;
+ show('Ondas','<p><b>'+complete+' de '+waveDraft.length+' rotas prontas</b> · '+esc(shortDate(waveContext.date))+'</p>'+(complete<waveDraft.length||missingSlots?'<p class="notice warning">'+(waveDraft.length-complete)+' rota(s) sem onda ou código válido · '+missingSlots+' vaga(s) em branco. Você pode importar agora e editar depois.</p>':'')+'<label>Adicionar imagens</label><input type="file" accept="image/*" multiple onchange="readWaveImages(this.files)"><details><summary>Importar PDF em vez de imagem</summary><input type="file" accept="application/pdf,.pdf" multiple onchange="readWaveImages(this.files)"></details><p class="muted">Rotas sem onda continuam aguardando.</p><div class="two"><button onclick="waveSort=\'vaga\';renderWaveDraft()">Por vaga</button><button onclick="waveSort=\'rota\';renderWaveDraft()">Por rota</button></div>'+rows+'<button onclick="waveDraft.push({wave:\'\',slot:\'\',code:\'\'});renderWaveDraft()">+ Adicionar vaga</button><button class="primary" onclick="saveWaveDraft()">Salvar vagas e ondas</button><button onclick="copyWaveDraft()">Copiar texto das ondas</button><div id="err" class="error"></div>');
 }
 function waveText(){let last=null;return waveOrdered().map(r=>{const head=r.wave!==last?'🌊 ONDA '+(r.wave||'a conferir')+'\n':'';last=r.wave;return head+'Vaga '+r.slot+' · '+r.code+' — '+waveDriver(waveRoute(r.code))}).join('\n')}
 async function copyWaveDraft(){try{await navigator.clipboard.writeText(waveText());toast('Ondas copiadas')}catch{show('Texto das ondas','<textarea readonly style="width:100%;min-height:300px">'+esc(waveText())+'</textarea><button onclick="renderWaveDraft()">Voltar</button>')}}
 function saveWaveDraft(){
- const old=clone(db),seen=new Set(),slots=new Set();let saved=0;const pending=[];
- try{for(const r of waveDraft){const target=waveRoute(r.code),key=r.wave+'|'+r.slot;if(!target||!/^\d+$/.test(r.wave)||Number(r.wave)<1||!/^\d+$/.test(r.slot)||Number(r.slot)<1||seen.has(target.id)||slots.has(key)){pending.push(r.code||'Rota ilegível');continue}seen.add(target.id);slots.add(key);target.vaga=r.slot;target.wave=Number(r.wave);event(target,'importação onda','Onda '+r.wave+' · Vaga '+r.slot);saved++}
- if(!saved){db=old;return toast('Nenhuma vaga nova para salvar. As demais rotas continuam aguardando.')}
- 
- SyncCore.validate(db);if(!persist())throw Error('Não foi possível salvar.');render();toast(saved+' vagas atualizadas');if(pending.length)toast(saved+' vagas atualizadas · '+pending.length+' não reconhecidas');
+ const old=clone(db),seen=new Set(),slots=new Set(),pending=[];let saved=0;
+ try{
+  for(const r of waveDraft){
+   const target=waveRoute(r.code),wave=String(r.wave||'').trim(),slot=String(r.slot||'').trim();
+   if(!target||!/^\d+$/.test(wave)||Number(wave)<1||seen.has(target.id)){
+    pending.push((r.code||'Rota ilegível')+': confira rota ou onda');continue;
+   }
+   const validSlot=/^\d+$/.test(slot)&&Number(slot)>0;
+   const key=wave+'|'+slot;
+   // Missing or duplicated docks are review warnings, not reasons to lose the wave.
+   const safeSlot=validSlot&&!slots.has(key);
+   if(safeSlot)slots.add(key);
+   else if(slot)pending.push(r.code+': vaga '+slot+' precisa de conferência');
+   else pending.push(r.code+': vaga não informada');
+   seen.add(target.id);
+   target.wave=Number(wave);
+   target.vaga=safeSlot?slot:'';
+   event(target,'importação onda','Onda '+wave+' · Vaga '+(safeSlot?slot:'pendente'));
+   saved++;
+  }
+  if(!saved){db=old;return error('Nenhuma rota com onda válida foi encontrada. Revise os códigos das rotas e as ondas.')}
+  SyncCore.validate(db);
+  if(!persist())throw Error('Não foi possível salvar.');
+  render();
+  toast(saved+' ondas importadas'+(pending.length?' · '+pending.length+' pendência(s) para editar':''));
+  if(pending.length)show('Importação concluída com pendências','<p><b>'+saved+' rotas tiveram suas ondas salvas.</b> As vagas ausentes ou duplicadas ficaram em branco para você corrigir depois.</p><div class="notice warning">'+pending.map(esc).join('<br>')+'</div><button class="primary" onclick="closeSheet();openWaveImage()">Editar ondas e vagas</button><button onclick="closeSheet()">Concluir</button>');
  }catch(e){db=old;error(e.message)}
 }
 
