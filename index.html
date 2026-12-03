@@ -50,7 +50,7 @@ function availabilityGroups(day=date){
   const order=priorities[id];
   const rank=name=>{
    const n=norm(name).replace(/\s+/g,' ');
-   const index=order.findIndex(p=>{const tokens=p.split(' ');return tokens.every(t=>n.split(/[^A-Z0-9]+/).includes(t))||(id==='utilitario'&&tokens.includes('SDD')&&/\\bSDD\\b/.test(n))||(id==='utilitario'&&tokens.includes('TKS')&&/\\bTKS\\b/.test(n))||(id==='van'&&tokens.includes('VAMOS')&&/\\bVAMOS\\b/.test(n))||(id==='van'&&tokens.includes('TKS')&&/\\bTKS\\b/.test(n))||(id==='vuc'&&tokens.includes('LM')&&/\\bLM\\b/.test(n))||(id==='vuc'&&tokens.includes('PPSDD')&&/\\bPPSDD\\b/.test(n))||(id==='vuc'&&tokens.includes('HR')&&/\\bHR\\b/.test(n));});
+   const index=order.findIndex(p=>{const tokens=p.split(' ');return tokens.every(t=>n.split(/[^A-Z0-9]+/).includes(t))||(id==='utilitario'&&tokens.includes('SDD')&&/\bSDD\b/.test(n))||(id==='utilitario'&&tokens.includes('TKS')&&/\bTKS\b/.test(n))||(id==='van'&&tokens.includes('VAMOS')&&/\bVAMOS\b/.test(n))||(id==='van'&&tokens.includes('TKS')&&/\bTKS\b/.test(n))||(id==='vuc'&&tokens.includes('LM')&&/\bLM\b/.test(n))||(id==='vuc'&&tokens.includes('PPSDD')&&/\bPPSDD\b/.test(n))||(id==='vuc'&&tokens.includes('HR')&&/\bHR\b/.test(n));});
    return index<0?999:index;
   };
   const specifics=[...byName.values()].sort((a,b)=>rank(a.name)-rank(b.name)||a.name.localeCompare(b.name,'pt-BR',{numeric:true}));
@@ -67,8 +67,7 @@ function showAvailability(){
  const groups=availabilityGroups(),total=groups.reduce((sum,g)=>sum+g.total,0);
  const body='<p class="muted">Disponíveis em '+esc(shortDate(date))+' · '+total+' motorista(s). Considera todos os ciclos do dia, folgas e bloqueios.</p>'+
  groups.map(g=>'<section class="availability-group"><h3>'+g.title+' <small>('+g.total+' disponíveis)</small></h3>'+
- (g.specifics.length?g.specifics.map(s=>'<div style="margin:12px 0 6px"><strong>'+esc(s.name)+'</strong> <small class="muted">('+s.drivers.length+')</small></div>'+
- s.drivers.map(d=>'<div class="availability-person"><strong>'+esc(d.nick||d.name)+'</strong></div>').join('')).join(''):'<p class="muted">Nenhum disponível</p>')+'</section>').join('');
+ (g.specifics.length?g.specifics.map(s=>'<div style="padding:7px 0;border-bottom:1px solid var(--line)"><strong>'+esc(s.name)+'</strong> <small class="muted">('+s.drivers.length+')</small><div style="font-size:.88rem;color:var(--muted);line-height:1.5;margin-top:2px">'+esc(s.drivers.map(d=>d.nick||d.name).join(' · '))+'</div></div>').join(''):'<p class="muted">Nenhum disponível</p>')+'</section>').join('');
  show('Disponibilidade de motoristas',body+'<button class="primary" onclick="copyText(availabilityText())">📋 Copiar disponibilidade</button>'+
  (window.Android?.shareText?'<button class="menuaction" onclick="Android.shareText(availabilityText())">Compartilhar no grupo</button>':''));
 }
