@@ -50,3 +50,15 @@ test('onda sem número não mostra filtro nem seletor de ordenação',()=>{
  assert.ok(waves.includes('if(!hasWaves)'), 'lista normal sem ondas');
  assert.ok(!waves.includes('Ordenar rotas por'), 'não deve ocupar a tela com seletor de ordenação');
 });
+
+test('cabeçalho fixo substitui marca pelos indicadores ao rolar',()=>{
+ assert.match(html,/id="compactStats"/);
+ assert.match(html,/function updateCompactHeader\(\)/);
+ assert.match(html,/window\.addEventListener\('scroll',updateCompactHeader,\{passive:true\}\)/);
+ assert.match(html,/header\.classList\.toggle\('op-compact',compact\)/);
+ assert.match(html,/renderCompactStats\(\);\}function switchTab/);
+ for(const label of ['Livres','Sem driver','Com driver'])assert.ok(html.includes("'"+label+"'"));
+ assert.match(css,/header\.op-compact \.brand-wrap\{display:none\}/);
+ assert.match(css,/header\.op-compact \.compact-stats/);
+ assert.match(css,/header\.op-compact \.sync-pill:after/);
+});
