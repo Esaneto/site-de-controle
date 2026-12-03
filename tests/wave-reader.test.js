@@ -41,3 +41,21 @@ test('many column permutations of route and slot positions',()=>{
   check([word('ONDA',Math.min(x1,x2),20),word('3',Math.min(x1,x2)+72,20),word('VAGA',sw,60),word('ROTA',rw,60),word('12',sw,100),word('A17',rw,100)],{code:'A17',wave:'3',slot:'12'});
  }
 });
+
+test('two different waves in side-by-side sections',()=>{
+ const words=[word('ONDA',35,15),word('2',112,15),word('ONDA',390,15),word('4',460,15),
+  word('15',35,95),word('A17',165,95),word('25',390,95),word('F4',525,95)];
+ const data=WaveReader.detect(words,known,{width:700});
+ assert.deepEqual(data.rows.find(x=>x.code==='A17')?.wave,'2');
+ assert.deepEqual(data.rows.find(x=>x.code==='F4')?.wave,'4');
+});
+test('wave number is a column, not a separate title',()=>{
+ const words=[word('ONDA',30,18),word('ROTA',150,18),word('VAGA',330,18),
+  word('3',32,90),word('A17',150,90),word('18',334,90)];
+ check(words,{code:'A17',wave:'3',slot:'18'});
+});
+test('reversed table order with wave, slot, route in separate columns',()=>{
+ const words=[word('VAGA',35,18),word('ROTA',195,18),word('ONDA',350,18),
+  word('29',35,85),word('F4',195,85),word('5',350,85)];
+ check(words,{code:'F4',wave:'5',slot:'29'});
+});
