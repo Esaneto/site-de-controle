@@ -116,3 +116,32 @@ test('disponibilidade: considera todos os ciclos do dia, conclusão, folga, plac
  assert.doesNotMatch(text,/• (?:A|B|F|G|H|I)(?:\n|$)/);
  assert.match(html.slice(start,end),/Copiar disponibilidade/);
 });
+
+test('excluir motorista com histórico mantém rotas, ajudantes e folgas, mas protege rota ativa',()=>{
+ const start=html.indexOf('function deleteDriver(id){'),end=html.indexOf('\nfunction driverHistory(',start);
+ assert.ok(start>=0&&end>start);
+ const make=()=>{
+  const db={
+   drivers:[{id:'d1',name:'Teste Motorista',nick:'Teste',plate:'AAA1234',modal:'m1'}],
+   routes:[{driverId:'d1',status:'done',events:[],driverName:'',driverNick:'',modalName:'',plate:''}],
+   helpers:[{id:'h1',name:'Ajudante',driver:'d1',sourceDriver:''}],
+   folgas:[{driverId:'d1',date:'2026-12-02'}]
+  };
+  let saved=0;
+  const ctx={db,driver:id=>db.drivers.find(x=>x.id===id),activeRoutes:id=>db.routes.filter(r=>r.driverId===id&&r.status==='out'),mod:()=> 'UTILITARIO TKS',confirm:()=>true,error:m=>{throw Error(m)},save:()=>{saved++},closeSheet:()=>{},toast:()=>{}};
+  vm.createContext(ctx);vm.runInContext(html.slice(start,end),ctx);return {ctx,db,getSaved:()=>saved};
+ };
+ const a=make();vm.runInContext("deleteDriver('d1')",a.ctx);
+ assert.equal(a.db.drivers.length,0);
+ assert.equal(a.db.routes.length,1);
+ assert.equal(a.db.routes[0].driverName,'Teste Motorista');
+ assert.equal(a.db.routes[0].driverNick,'Teste');
+ assert.equal(a.db.helpers.length,1);
+ assert.equal(a.db.helpers[0].driver,'d1');
+ assert.equal(a.db.helpers[0].sourceDriver,'Teste Motorista');
+ assert.equal(a.db.folgas.length,1);
+ assert.equal(a.db.folgas[0].driverName,'Teste Motorista');
+ assert.equal(a.getSaved(),1);
+ const b=make();b.db.routes[0].status='out';assert.throws(()=>vm.runInContext("deleteDriver('d1')",b.ctx),/rota em andamento/);
+ assert.equal(b.db.drivers.length,1);
+});
