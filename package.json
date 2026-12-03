@@ -8,7 +8,7 @@
   "scripts": {
     "build": "python3 build_pwa.py",
     "start": "node server.js",
-    "test": "node --test sync-core.test.js"
+    "test": "node --test sync-core.test.js tests/pdf-layouts.test.js"
   },
   "dependencies": {
     "express": "4.21.2",
