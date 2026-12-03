@@ -14,7 +14,7 @@ const terminal=s=>['done','rts','cancelled'].includes(s);const initial=()=>{let 
 let db,storageError=false;try{const saved=window.Android?.load?.()||localStorage.getItem(KEY);db=saved?JSON.parse(saved):initial();if(!db.folgas)db.folgas=[];for(const st of initial().statuses)if(!db.statuses.some(s=>s.id===st.id))db.statuses.push(st)}catch(e){db=initial();storageError=true}
 let tab='op',date=today(),shift=restoreOperationShift(),filter='all',search='',driverSearch='',modalFilter='',driverFilter='all',historyDate='',settingSection='',toastTimer,importMode='backup',routeDraft=null,quickQuery='',quickTarget=null;const get=(arr,id)=>arr.find(x=>x.id===id), driver=id=>get(db.drivers,id), st=id=>get(db.statuses,id)||{name:id,emoji:'',color:'#64748b'}, sh=id=>get(db.shifts,id), mod=id=>get(db.modals,id)?.name||'', reg=id=>get(db.regions,id)?.name||id, activeRoutes=(id,except)=>db.routes.filter(r=>r.driverId===id&&!terminal(r.status)&&r.id!==except), isOff=(id,d)=>db.folgas.some(f=>f.driverId===id&&f.date===d), plateKey=p=>{let k=norm(p).replace(/[^a-z0-9]/g,'');return k==='folguista'?'':k}, routePlate=r=>plateKey(r.plate??driver(r.driverId)?.plate), plateRoute=(p,except,id)=>{let k=plateKey(p);return k?db.routes.find(r=>r.driverId&&!terminal(r.status)&&r.id!==except&&r.driverId!==id&&routePlate(r)===k):undefined}, activePlate=(p,except,id)=>!!plateRoute(p,except,id);
 // Count distinct driver IDs, not vehicles or route rows. A shared plate does not make a second person busy.
-function driverFree(d,day=date,except=null){return !!(d&&d.active&&!d.blocked&&!isOff(d.id,day)&&!activeRoutes(d.id,except).length)}
+function driverFree(d,day=date,except=null){return !!(d&&d.active&&!d.rosterRetired&&!d.blocked&&!isOff(d.id,day)&&!activeRoutes(d.id,except).length)}
 function freeDrivers(day=date){return [...new Map(db.drivers.filter(d=>driverFree(d,day)).map(d=>[d.id,d])).values()]}
 function availabilityModalGroup(d){
  const m=norm(mod(d.modal)||d.modalName||'');
@@ -27,7 +27,7 @@ function availableForOperation(day=date){
  // An old unfinished record must not hide a driver from today's list.
  const busy=new Set(db.routes.filter(r=>r.date===day&&r.driverId&&!terminal(r.status)).map(r=>r.driverId));
  const plates=new Set(db.routes.filter(r=>r.date===day&&r.driverId&&!terminal(r.status)).map(r=>routePlate(r)).filter(Boolean));
- return db.drivers.filter(d=>!norm(mod(d.modal)||d.modalName||'').includes('agregado')&&d.active&&!d.blocked&&!isOff(d.id,day)&&!busy.has(d.id)&&(!plateKey(d.plate)||!plates.has(plateKey(d.plate))))
+ return db.drivers.filter(d=>!norm(mod(d.modal)||d.modalName||'').includes('agregado')&&d.active&&!d.rosterRetired&&!d.blocked&&!isOff(d.id,day)&&!busy.has(d.id)&&(!plateKey(d.plate)||!plates.has(plateKey(d.plate))))
   .sort((a,b)=>(a.nick||a.name).localeCompare(b.nick||b.name,'pt-BR'));
 }
 function availabilityGroups(day=date){
@@ -81,12 +81,32 @@ function showAvailability(){
 }
 
 function eligible(d,day=date,except=null){return driverFree(d,day,except)&&!activePlate(d.plate,except,d.id)}
-function state(d,day=date){if(!d.active)return 'inactive';let busy=activeRoutes(d.id)[0];if(busy)return busy.status;if(isOff(d.id,day))return 'folga';if(d.blocked||activePlate(d.plate,null,d.id))return 'blocked';return 'free'}
-function restriction(d,day=date,except=null){if(!d)return 'Driver não encontrado';if(!d.active)return 'Cadastro inativo (aba Drivers)';let busy=activeRoutes(d.id,except)[0];if(busy)return (busy.status==='to_assign'?'Reservado (a atribuir): ':'Já atribuído: ')+(busy.shiftName||sh(busy.shiftId)?.name||'')+' · '+shortDate(busy.date)+(busy.code?' · '+busy.code:'');if(isOff(d.id,day))return 'Folga em '+shortDate(day);if(d.blocked)return 'Veículo em oficina / bloqueado. Use + para liberar ou trocar.';let used=plateRoute(d.plate,except,d.id);if(used)return 'Placa em uso por '+(used.driverName||driver(used.driverId)?.name||'outro driver')+'. Use + para trocar.';return ''}
+function state(d,day=date){if(!d.active||d.rosterRetired)return 'inactive';let busy=activeRoutes(d.id)[0];if(busy)return busy.status;if(isOff(d.id,day))return 'folga';if(d.blocked||activePlate(d.plate,null,d.id))return 'blocked';return 'free'}
+function restriction(d,day=date,except=null){if(!d)return 'Driver não encontrado';if(d.rosterRetired)return 'Fora da lista oficial — não escalar';if(!d.active)return 'Cadastro inativo (aba Drivers)';let busy=activeRoutes(d.id,except)[0];if(busy)return (busy.status==='to_assign'?'Reservado (a atribuir): ':'Já atribuído: ')+(busy.shiftName||sh(busy.shiftId)?.name||'')+' · '+shortDate(busy.date)+(busy.code?' · '+busy.code:'');if(isOff(d.id,day))return 'Folga em '+shortDate(day);if(d.blocked)return 'Veículo em oficina / bloqueado. Use + para liberar ou trocar.';let used=plateRoute(d.plate,except,d.id);if(used)return 'Placa em uso por '+(used.driverName||driver(used.driverId)?.name||'outro driver')+'. Use + para trocar.';return ''}
 function matchDriver(d,q){let hay=norm([d.name,d.nick,d.plate,mod(d.modal),d.phone].join(' '));return norm(q).split(/\s+/).filter(Boolean).every(t=>hay.includes(t))}
 function warnDriver(d){let w=[];let c=norm(d.cycle),sn=norm(sh(shift)?.name);if(c==='am'&&!['am','am1'].includes(sn)||c==='pm'&&!['pm','pm1'].includes(sn)||c==='am/pm'&&!['am','am1','pm','pm1'].includes(sn))w.push('Ciclo cadastrado: '+d.cycle);if(d.review)w.push('Cadastro a conferir');return w.join(' · ')}
 function persist(){db.updatedAt=now();let raw=JSON.stringify(db);try{if(window.Android?.save){if(!window.Android.save(raw))throw Error('SQLite')}else localStorage.setItem(KEY,raw);storageError=false;return true}catch(e){storageError=true;toast('Não foi possível salvar. Exporte o backup agora.');return false}}
-function save(){persist();render()};function toast(m){$('toast').textContent=m;$('toast').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),3300)}
+function finalizeRosterPending(){
+ for(const d of [...db.drivers]){
+  if(!d.rosterRetired&&!d.pendingRosterVehicle)continue;
+  if(db.routes.some(r=>r.driverId===d.id&&!terminal(r.status)))continue;
+  if(d.rosterRetired){
+   for(const r of db.routes.filter(r=>r.driverId===d.id)){
+    r.driverName ||= d.name;r.driverNick ||= d.nick||d.name;
+    r.plate ||= d.plate||'';r.modalName ||= mod(d.modal)||'';
+   }
+   for(const f of db.folgas.filter(f=>f.driverId===d.id))f.driverName ||= d.name;
+   for(const h of db.helpers.filter(h=>h.driver===d.id))h.sourceDriver ||= d.name;
+   db.drivers=db.drivers.filter(x=>x.id!==d.id);
+  }else if(d.pendingRosterVehicle){
+   d.plate=d.pendingRosterVehicle.plate;
+   d.modal=d.pendingRosterVehicle.modal;
+   d.blocked=!!d.pendingRosterVehicle.blocked;
+   delete d.pendingRosterVehicle;
+  }
+ }
+}
+function save(){finalizeRosterPending();persist();render()};function toast(m){$('toast').textContent=m;$('toast').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),3300)}
 function show(title,body){$('dialog').innerHTML=`<div class="dialogshade" onclick="if(event.target===this)closeSheet()"><section class="sheet" role="dialog" aria-modal="true"><div class="sheet-head"><h2>${esc(title)}</h2><button class="ghost" onclick="closeSheet()" aria-label="Fechar">✕</button></div><div class="sheet-content">${body}</div></section></div>`}function closeSheet(){$('dialog').innerHTML='';routeDraft=null}function error(msg){let e=$('err');if(e)e.textContent=msg;else toast(msg)}function field(id,label,value='',type='text',placeholder=''){return `<label for="${id}">${esc(label)}</label><input id="${id}" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}">`}function options(arr,val,blank=''){return (blank?`<option value="">${esc(blank)}</option>`:'')+arr.map(x=>`<option value="${esc(x.id)}" ${x.id===val?'selected':''}>${esc(x.name)}</option>`).join('')}function val(id){return $(id)?.value.trim()||''}function event(r,kind,detail=''){(r.events??=[]).push({at:now(),kind,detail});r.updatedAt=now()}
 function current(){return db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled')}function restoreOperationShift(){let saved='';try{saved=localStorage.getItem(KEY+'.operationShift')||''}catch{}return db.shifts.find(s=>s.id===saved&&!s.inactive)?.id||db.shifts.find(s=>!s.inactive)?.id||''}function uiIcon(k){const paths={op:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 8h10M7 12h10M7 16h6"/>',drivers:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6M17 15a5 5 0 0 1 4 5"/>',history:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',settings:'<path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="1.3"/>'};return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+(paths[k]||'')+'</svg>'}
 function render(){const scrollYBefore=window.scrollY, mainScrollBefore=$('main')?.scrollTop||0;try{if(db.shifts.some(s=>s.id===shift&&!s.inactive))localStorage.setItem(KEY+'.operationShift',shift)}catch{}const pi=db.shifts.findIndex(s=>s.id==='pm1'),si=db.shifts.findIndex(s=>s.id==='sd1');if(pi>si&&si>=0){[db.shifts[pi],db.shifts[si]]=[db.shifts[si],db.shifts[pi]]}document.body.classList.toggle('dark',db.settings.theme==='dark');$('brand').textContent=db.settings.title||'DECARGO EXPRESS';$('nav').innerHTML=[['op','Operação'],['drivers','Motoristas'],['history','Histórico'],['settings','Ajustes']].map(([k,n])=>`<button class="${tab===k?'on':''}" aria-current="${tab===k?'page':'false'}" onclick="switchTab('${k}')"><span class="nav-icon">${uiIcon(k)}</span><span>${n}</span></button>`).join('');$('main').innerHTML=(storageError?'<div class="notice warning">Armazenamento indisponível. Exporte seus dados antes de fechar.</div>':'')+({op:renderOp,drivers:renderDrivers,history:renderHistory,settings:renderSettings}[tab]());window.scrollTo({top:scrollYBefore,behavior:'instant'});if($('main'))$('main').scrollTop=mainScrollBefore;}function switchTab(t){closeSheet();tab=t;settingSection='';render()}function setDate(d){if(d){date=d;if(tab==='settings'&&settingSection==='helpers')helperPaymentDate=d;quickQuery='';quickTarget=null;filter='all';search='';render()}}function moveOperationDate(delta){const d=new Date(date+"T12:00:00");d.setDate(d.getDate()+delta);setDate(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"))}
