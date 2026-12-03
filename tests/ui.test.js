@@ -71,3 +71,47 @@ test('lista original por padrão e grade alternativa compacta ao lado do chat',(
  assert.ok(css.includes('.wave-grid.route-list{display:grid;grid-template-columns:minmax(0,1fr)'));
  assert.ok(css.includes('.wave-grid.compact-route-grid'));
 });
+
+test('disponibilidade: considera todos os ciclos do dia, conclusão, folga, placa e cópia',()=>{
+ const start=html.indexOf('function availableForOperation(day=date){');
+ const end=html.indexOf('\nfunction eligible(',start);
+ assert.ok(start>=0&&end>start,'availability functions missing');
+ const vmContext={
+  date:'2026-12-03',
+  db:{routes:[
+   {date:'2026-12-03',shiftId:'am1',driverId:'a',status:'out',plate:'AAA1111'},
+   {date:'2026-12-03',shiftId:'am1',driverId:'b',status:'done',plate:'BBB1111'},
+   {date:'2026-12-03',shiftId:'pm1',driverId:'b',status:'loading',plate:'BBB1111'},
+   {date:'2026-12-02',shiftId:'am1',driverId:'c',status:'loading',plate:'CCC1111'},
+   {date:'2026-12-03',shiftId:'sd1',driverId:'d',status:'done',plate:'DDD1111'},
+   {date:'2026-12-03',shiftId:'cpm1',driverId:'e',status:'rts',plate:'EEE1111'}
+  ],drivers:[
+   {id:'a',name:'A',active:true,plate:'AAA1111',modal:'u'},
+   {id:'b',name:'B',active:true,plate:'BBB1111',modal:'v'},
+   {id:'c',name:'C',active:true,plate:'CCC1111',modal:'u'},
+   {id:'d',name:'D',active:true,plate:'DDD1111',modal:'u'},
+   {id:'e',name:'E',active:true,plate:'EEE1111',modal:'u'},
+   {id:'f',name:'F',active:true,plate:'AAA1111',modal:'u'},
+   {id:'g',name:'G',active:true,blocked:true,plate:'GGG1111',modal:'u'},
+   {id:'h',name:'H',active:true,plate:'HHH1111',modal:'u'},
+   {id:'i',name:'I',active:false,plate:'III1111',modal:'u'}
+  ]},
+  terminal:s=>['done','rts','cancelled'].includes(s),
+  isOff:(id)=>id==='h',
+  plateKey:s=>String(s||'').replace(/[^a-z0-9]/gi,'').toLowerCase(),
+  routePlate:r=>String(r.plate||'').replace(/[^a-z0-9]/gi,'').toLowerCase(),
+  norm:s=>String(s||'').toLowerCase(),
+  mod:id=>id==='v'?'Van Sprinter':'Utilitário',
+  shortDate:()=> '03/12/2026',
+  esc:s=>s,show:()=>{},window:{}
+ };
+ vm.createContext(vmContext);
+ vm.runInContext(html.slice(start,end),vmContext);
+ assert.deepEqual(Array.from(vm.runInContext('availableForOperation().map(d=>d.id)',vmContext)),['c','d','e']);
+ const text=vm.runInContext('availabilityText()',vmContext);
+ assert.match(text,/C — Utilitário/);
+ assert.match(text,/D — Utilitário/);
+ assert.match(text,/E — Utilitário/);
+ assert.doesNotMatch(text,/A — |B — |F — |G — |H — |I — /);
+ assert.match(html.slice(start,end),/Copiar disponibilidade/);
+});
