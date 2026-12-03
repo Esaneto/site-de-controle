@@ -17,6 +17,8 @@ def cycle(s):
 def parse(data):
     rows, warnings, layouts, pages = [], [], set(), []
     date = ''
+    expected = 0
+    page_counts = []
     with fitz.open(stream=data, filetype='pdf') as doc:
         if doc.needs_pass: raise ValueError('PDF protegido por senha.')
         if len(doc)>120: raise ValueError('PDF acima de 120 páginas.')
@@ -27,9 +29,14 @@ def parse(data):
             plain=' '.join(t for _,_,t in spans)
             match=re.search(r'\bData\s*:\s*(20\d{2}-\d{2}-\d{2})\b',plain,re.I)
             if match: date=match.group(1)
+            total=re.search(r'\b(\d+)\s+rotas\b',plain,re.I)
+            if total: expected=int(total.group(1))
             original=[(x,y,OLD.fullmatch(compact(t))) for x,y,t in spans if x<.115 and OLD.fullmatch(compact(t))]
             newer=[(x,y,NEW.fullmatch(compact(t))) for x,y,t in spans if x<.23 and NEW.fullmatch(compact(t))]
-            if not original or not newer: continue
+            if not original or not newer:
+                page_counts.append(0)
+                if original: warnings.append(f'Página {page.number+1}: rotas sem correspondência de códigos.')
+                continue
             official=sum(x>.13 for x,y,m in newer)>len(newer)/2
             layouts.add('oficial' if official else 'planejamento')
             cb=(.215,.284) if official else (.533,.568)
@@ -41,6 +48,7 @@ def parse(data):
                     _,nx,ny,n=min(possible,key=lambda v:v[0]);pairs.append((y,o,n))
                 else: warnings.append(f'Página {page.number+1}: rota {o[2]} sem correspondência.')
             pairs.sort(key=lambda a:a[0])
+            page_counts.append(len(pairs))
             for i,(y,o,n) in enumerate(pairs):
                 top=(pairs[i-1][0]+y)/2 if i else y-14
                 bottom=(pairs[i+1][0]+y)/2 if i+1<len(pairs) else y+14
@@ -51,15 +59,26 @@ def parse(data):
                 code=n[1].upper(); orig=o[2].upper(); cyc=cycle(o[1])
                 if not nums or any(not 1<=v<=18 for v in nums): warnings.append(f'{code}: cluster não reconhecido.')
                 if not modal: warnings.append(f'{code}: veículo não reconhecido.')
+                plateparts=[(sy,x,t) for x,sy,t in spans if .699<=x<.758 and top<=sy<bottom and abs(sy-y)<=14]
+                plateparts.sort(key=lambda v:(round(v[0]/3),v[1]))
+                plate=compact(''.join(t for sy,x,t in plateparts))
+                if plate.startswith('SDD-'): plate=plate[4:]
+                if not re.fullmatch(r'[A-Z]{3}[0-9][A-Z0-9][0-9]{2}',plate):
+                    if plate not in ('','-','—'): warnings.append(f'{code}: placa não reconhecida: {plate[:25]}.')
+                    plate=''
                 driver = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .755<=x<.85 and top<=sy<bottom))
+                external_id_match=re.search(r'\bID\s*(\d+)\b',driver,re.I)
+                external_id=external_id_match.group(1) if external_id_match else ''
                 driver = re.sub(r'\bID\s*\d+\b', '', driver, flags=re.I).strip()
                 if re.fullmatch(r'[-—]+|não informado|sem motorista',driver,re.I): driver=''
                 city = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .12<=x<.215 and top<=sy<bottom))
                 city = re.sub(r'[\x00-\x1f]', '', city)
                 neighborhoods = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .215<=x<.359 and top<=sy<bottom))
-                rows.append(dict(cityText=city,neighborhoodText=neighborhoods,driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1))
-    if not rows: return dict(rows=[],pages=pages,date=date,warnings=warnings)
-    return dict(rows=rows,layout=next(iter(layouts)) if len(layouts)==1 else 'misto' if layouts else '',date=date,warnings=warnings)
+                rows.append(dict(cityText=city,neighborhoodText=neighborhoods,driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1,plate=plate,externalDriverId=external_id))
+    if expected and expected != len(rows): warnings.append(f'O PDF informa {expected} rotas, mas foram reconhecidas {len(rows)}. Confira as páginas.')
+    result_meta=dict(expectedCount=expected or len(rows),pageCount=len(pages),pageCounts=page_counts)
+    if not rows: return dict(rows=[],pages=pages,date=date,warnings=warnings,**result_meta)
+    return dict(rows=rows,layout=next(iter(layouts)) if len(layouts)==1 else 'misto' if layouts else '',date=date,warnings=warnings,**result_meta)
 
 if __name__=='__main__':
     try:
