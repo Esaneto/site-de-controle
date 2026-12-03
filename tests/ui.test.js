@@ -34,3 +34,19 @@ test('ações por ícones e atribuição fora da tela de filtros',()=>{
  assert.ok(html.includes('function openQuickDriverSearch()'));
  assert.ok(html.includes('class="route-assign-icon"'));
 });
+
+test('painel usa três indicadores corretos e busca sempre visível',()=>{
+ const a=html.indexOf('function renderOp(){'),b=html.indexOf('\nfunction ',a+12),op=html.slice(a,b);
+ for(const title of ['Drivers disponíveis','Rotas sem driver','Rotas com driver'])assert.ok(op.includes(title),title);
+ assert.ok(!op.includes("'Atrasos'"),'atrasos não devem ocupar o terceiro indicador');
+ assert.ok(op.includes('id="q"'),'busca da operação ausente');
+ assert.ok(!op.includes('rows.length>4'),'busca não pode depender da quantidade de rotas');
+ assert.ok(!op.includes('op-progress'),'remover resumo de progresso redundante');
+});
+test('onda sem número não mostra filtro nem seletor de ordenação',()=>{
+ const a=html.indexOf('function operationWaveFilters()'),b=html.indexOf('\nfunction ',a+12),filters=html.slice(a,b);
+ assert.ok(filters.includes('if(!keys.some(n=>n>0))return'), 'não deve mostrar filtros sem ondas numeradas');
+ const x=html.indexOf('function renderOperationWaves(list)'),y=html.indexOf('\nfunction ',x+12),waves=html.slice(x,y);
+ assert.ok(waves.includes('if(!hasWaves)'), 'lista normal sem ondas');
+ assert.ok(!waves.includes('Ordenar rotas por'), 'não deve ocupar a tela com seletor de ordenação');
+});
