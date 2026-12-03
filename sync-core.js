@@ -140,26 +140,50 @@ function parseScalePages(pages,regions){
  const cycleRx=/\b(?:escala|ciclo|expedicao)\s*[:\-–—]?\s*(CPM|AM1|PM1|SD1|AM|PM|SD)\b/i;
  const codeRx=/^(?:(CPM|AM1|PM1|SD1|AM|PM|SD)[_-])?([A-Z]{1,4}\d{1,4}[A-Z]?)(?:[_-](CPM|AM1|PM1|SD1|AM|PM|SD))?$/i;
  const cycle=x=>({AM:'AM1',PM:'PM1',SD:'SD1'}[String(x).toUpperCase()]||String(x).toUpperCase());
+ const types=[
+ ['driver',/^(?:motoristas?|drivers?|condutores?|nome(?: completo)?(?: do| da| de)? motorista|nome do condutor)$/],
+ ['code',/^(?:codigo(?: da| de)? rota|cod(?:igo)?|id da rota|rota nova|nova rota|rota original|identificador|numero da rota|n rota|rota)$/],
+ ['region',/^(?:cidade(?:s)?|regiao(?:es)?|destino(?:s)?|municipio(?:s)?|localidade(?:s)?|area|bairro(?:s)?|rota destino)$/],
+ ['modal',/^(?:modal|tipo(?: de veiculo)?|veiculo|categoria do veiculo)$/],
+ ['status',/^(?:status|situacao)$/],
+ ['cycle',/^(?:ciclo|turno|onda|escala)$/]
+ ];
+ const classify=s=>types.find(([,rx])=>rx.test(k(s)))?.[0]||'';
  for(let pi=0;pi<pages.length;pi++){
-  const p=pages[pi],lines=[];
-  for(const i of (p.items||[]).filter(i=>i.transform&&clean(i.str)).map(i=>({str:clean(i.str),x:i.transform[4]/p.width,y:i.transform[5]})).sort((a,b)=>b.y-a.y||a.x-b.x)){let l=lines.find(l=>Math.abs(l.y-i.y)<2);if(!l){l={y:i.y,items:[]};lines.push(l)}l.items.push(i)}
-  for(const l of lines){const cells=l.items.sort((a,b)=>a.x-b.x),line=cells.map(c=>c.str).join(' '),n=k(line);const dm=line.match(dateRx),im=line.match(isoRx),cm=n.match(cycleRx);if(cm)sourceCycle=cycle(cm[1]);if(dm&&!date)date=dm[3]+'-'+dm[2]+'-'+dm[1];if(im&&!date)date=im[1]+'-'+im[2]+'-'+im[3];
+  const p=pages[pi],lines=[],width=Number(p.width)||1;
+  for(const i of (p.items||[]).filter(i=>i.transform&&clean(i.str)).map(i=>({str:clean(i.str),x:i.transform[4]/width,y:i.transform[5]})).sort((a,b)=>b.y-a.y||a.x-b.x)){let l=lines.find(l=>Math.abs(l.y-i.y)<2);if(!l){l={y:i.y,items:[]};lines.push(l)}l.items.push(i)}
+  for(const l of lines){
+   const cells=l.items.sort((a,b)=>a.x-b.x),line=cells.map(c=>c.str).join(' '),n=k(line),dm=line.match(dateRx),im=line.match(isoRx),cm=n.match(cycleRx);
+   if(cm)sourceCycle=cycle(cm[1]);if(dm&&!date)date=dm[3]+'-'+dm[2]+'-'+dm[1];if(im&&!date)date=im[1]+'-'+im[2]+'-'+im[3];
    if(/^(?:utilitarios?|vans?|vuc(?:s)?|passeio|veiculos? de passeio|motos?|utilitario tks|van tks|van frota|vuc hr|vuc pp)$/.test(n)){modal=line;continue}
-   const driverCol=cells.find(c=>/^(?:motorista(?:s)?|driver(?:s)?|nome(?: do motorista)?)$/.test(k(c.str)));
-   if(driverCol){
-    const explicit=cells.find(c=>/^(?:codigo(?: da rota)?|id da rota|rota nova|nova rota|rota original|identificador|veiculo)$/.test(k(c.str)));
-    const route=cells.find(c=>/^rota$/.test(k(c.str))),dest=cells.find(c=>/^(?:cidade(?:s)?|regiao(?:es)?|destino(?:s)?|municipio(?:s)?|localidade(?:s)?|area)$/.test(k(c.str)));
-    const code=explicit||route,region=dest||(explicit?route:null),modalCol=cells.find(c=>/^(?:modal|tipo(?: de veiculo)?)$/.test(k(c.str))),statusCol=cells.find(c=>/^(?:status|situacao)$/.test(k(c.str)));
-    if(code&&region&&code!==region){header={cols:[['code',code],['region',region],['driver',driverCol],['modal',modalCol],['status',statusCol]].filter(x=>x[1]).sort((a,b)=>a[1].x-b[1].x),x:code.x};continue}
+   // Discover headers by meaning, not absolute position. Repeated headers may appear anywhere.
+   const identified=cells.map(c=>({type:classify(c.str),x:c.x})).filter(c=>c.type);
+   const unique=new Map();for(const item of identified)if(!unique.has(item.type))unique.set(item.type,item);
+   if(unique.has('driver')&&unique.has('code')&&unique.has('region')&&unique.size>=3){
+    header=[...unique.values()].sort((a,b)=>a.x-b.x);
+    continue;
    }
    if(!header)continue;
-   const val={};for(const c of cells){let col=header.cols[0];for(const x of header.cols)if(c.x>=x[1].x-.013)col=x;val[col[0]]=(val[col[0]]?val[col[0]]+' ':'')+c.str}
-   const match=String(val.code||'').replace(/\s+/g,'').match(codeRx);if(!match||!val.driver||!val.region)continue;
-   if(!/[\p{L}]/u.test(val.driver))continue;
-   const r=scaleRegions(val.region,regions);const c=match[2].toUpperCase(),cy=cycle(match[1]||match[3]||sourceCycle||'');
-   if(r.unknown.length)warnings.push(c+': região não reconhecida: '+r.unknown.join(', '));
+   // Associate text with the closest header start; boundaries are halfway between columns.
+   const val={};for(const c of cells){
+    let best=0,distance=Infinity;
+    for(let j=0;j<header.length;j++){
+     const left=j? (header[j-1].x+header[j].x)/2:-Infinity;
+     const right=j+1<header.length?(header[j].x+header[j+1].x)/2:Infinity;
+     if(c.x>=left&&c.x<right){best=j;break}
+     const d=Math.abs(c.x-header[j].x);if(d<distance){distance=d;best=j}
+    }
+    const type=header[best].type;val[type]=(val[type]?val[type]+' ':'')+c.str;
+   }
+   const match=String(val.code||'').replace(/\s+/g,'').match(codeRx);
+   if(!match){if(val.driver&&val.region&&/\p{L}/u.test(val.driver))warnings.push('Página '+(pi+1)+': linha com motorista sem código de rota reconhecido: '+line.slice(0,100));continue}
+   const c=match[2].toUpperCase(),cy=cycle(match[1]||match[3]||val.cycle||sourceCycle||'');
+   if(!val.driver||!/\p{L}/u.test(val.driver))warnings.push('Página '+(pi+1)+', rota '+c+': motorista não identificado.');
+   if(!val.region)warnings.push('Página '+(pi+1)+', rota '+c+': destino não identificado.');
+   const mapped=scaleRegions(val.region||'',regions);
+   if(mapped.unknown.length)warnings.push(c+': região não reconhecida: '+mapped.unknown.join(', '));
    const statusText=k(val.status),documentStatus=/^(?:finalizou(?: rota)?|finalizada|concluida|concluido)$/.test(statusText)?'done':statusText==='rts'?'rts':'';
-   rows.push({code:c,originalCode:'',sourceCycle:cy,regionIds:r.regionIds,regionText:val.region,unknownRegions:r.unknown,modal:val.modal||modal,driverName:val.driver,documentStatus,source:line,page:pi+1});
+   rows.push({code:c,originalCode:'',sourceCycle:cy,regionIds:mapped.regionIds,regionText:val.region||'',unknownRegions:mapped.unknown,modal:val.modal||modal,driverName:val.driver||'',documentStatus,source:line,page:pi+1});
   }
  }
  return {rows,layout:'escala',date,warnings};
