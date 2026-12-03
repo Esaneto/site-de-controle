@@ -47,6 +47,14 @@ function availabilityGroups(day=date){
    if(!byName.has(key))byName.set(key,{name,drivers:[]});
    byName.get(key).drivers.push(d);
   }
+  // Keep explicitly registered priority modals visible even when none is free.
+  for(const m of db.modals||[]){
+   if(m.inactive)continue;
+   const name=String(m.name||'').trim(),key=norm(name);
+   if(!name||byName.has(key)||id==='utilitario'&&!/tks/.test(key))continue;
+   if(availabilityModalGroup({modal:m.id})!==id)continue;
+   if(id==='utilitario'&&/tks/.test(key))byName.set(key,{name,drivers:[]});
+  }
   const order=priorities[id];
   const rank=name=>{
    const n=norm(name).replace(/\s+/g,' ');
