@@ -27,7 +27,7 @@ function availableForOperation(day=date){
  // An old unfinished record must not hide a driver from today's list.
  const busy=new Set(db.routes.filter(r=>r.date===day&&r.driverId&&!terminal(r.status)).map(r=>r.driverId));
  const plates=new Set(db.routes.filter(r=>r.date===day&&r.driverId&&!terminal(r.status)).map(r=>routePlate(r)).filter(Boolean));
- return db.drivers.filter(d=>d.active&&!d.blocked&&!isOff(d.id,day)&&!busy.has(d.id)&&(!plateKey(d.plate)||!plates.has(plateKey(d.plate))))
+ return db.drivers.filter(d=>!norm(mod(d.modal)||d.modalName||'').includes('agregado')&&d.active&&!d.blocked&&!isOff(d.id,day)&&!busy.has(d.id)&&(!plateKey(d.plate)||!plates.has(plateKey(d.plate))))
   .sort((a,b)=>(a.nick||a.name).localeCompare(b.nick||b.name,'pt-BR'));
 }
 function availabilityGroups(day=date){
