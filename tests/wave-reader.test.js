@@ -59,3 +59,25 @@ test('reversed table order with wave, slot, route in separate columns',()=>{
   word('29',35,85),word('F4',195,85),word('5',350,85)];
  check(words,{code:'F4',wave:'5',slot:'29'});
 });
+
+test('dock board with wave at left and numbered cells 1–23, route below number',()=>{
+ const words=[word('Onda',40,25),word('5',95,25),word('Docas',200,25),word('internas',255,25)];
+ for(let n=1;n<=23;n++){const x=200+(n-1)*54;words.push(word(String(n),x,70,11))}
+ words.push(word('F2',200,90,11),word('R7',254,90,11),word('A3',308,90,11),word('B1',200+11*54,90,11),word('A17',200+14*54,90,11));
+ const knownDock=['F2','R7','A3','B1','A17'];
+ const res=WaveReader.detect(words,knownDock,{width:1600});
+ for(const [code,slot] of [['F2','1'],['R7','2'],['A3','3'],['B1','12'],['A17','15']]){
+  const row=res.rows.find(x=>x.code===code);assert.ok(row,code+' missing');assert.equal(row.wave,'5');assert.equal(row.slot,slot,code);
+ }
+});
+test('two stacked dock boards use nearest preceding wave heading',()=>{
+ const words=[];
+ for(const [wave,base,route] of [['1',20,'A17'],['2',280,'F4']]){
+  words.push(word('Onda',30,base),word(wave,95,base));
+  for(let n=1;n<=15;n++)words.push(word(String(n),190+(n-1)*46,base+50,10));
+  words.push(word(route,190+2*46,base+70,10));
+ }
+ const res=WaveReader.detect(words,['A17','F4'],{width:1000});
+ assert.deepEqual(res.rows.find(x=>x.code==='A17')&&[res.rows.find(x=>x.code==='A17').wave,res.rows.find(x=>x.code==='A17').slot],['1','3']);
+ assert.deepEqual(res.rows.find(x=>x.code==='F4')&&[res.rows.find(x=>x.code==='F4').wave,res.rows.find(x=>x.code==='F4').slot],['2','3']);
+});
