@@ -454,7 +454,7 @@ function saveWaveDraft(){
   if(!persist())throw Error('Não foi possível salvar.');
   render();
   toast(saved+' ondas importadas'+(pending.length?' · '+pending.length+' pendência(s) para editar':''));
-  if(pending.length)show('Importação concluída com pendências','<p><b>'+saved+' rotas tiveram suas ondas salvas.</b> As vagas ausentes ou duplicadas ficaram em branco para você corrigir depois.</p><div class="notice warning">'+pending.map(esc).join('<br>')+'</div><button class="primary" onclick="closeSheet();openWaveImage()">Editar ondas e vagas</button><button onclick="closeSheet()">Concluir</button>');
+  if(pending.length)show('Importação concluída com pendências','<p><b>'+saved+' rotas tiveram suas ondas salvas.</b> As vagas ausentes ou duplicadas ficaram em branco para você corrigir depois.</p><div class="notice warning">'+pending.map(esc).join('<br>')+'</div><button class="primary" onclick="renderWaveDraft()">Editar ondas e vagas</button><button onclick="closeSheet()">Concluir</button>');
  }catch(e){db=old;error(e.message)}
 }
 
