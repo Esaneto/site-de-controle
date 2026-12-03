@@ -1,7 +1,7 @@
 import pathlib, shutil, struct, zlib, sys, subprocess
 subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--target', '.pdfdeps', 'PyMuPDF==1.26.7'], check=True)
 out=pathlib.Path('public');out.mkdir(exist_ok=True)
-for name in ['index.html','manifest.webmanifest','icon.svg','sync-core.js','v2.js','ui-refresh.css']:
+for name in ['index.html','manifest.webmanifest','icon.svg','sync-core.js','wave-reader.js','v2.js','ui-refresh.css']:
     shutil.copyfile(name,out/name)
 def png(n):
     def px(x,y):
@@ -35,7 +35,7 @@ for f in pathlib.Path('node_modules/tesseract.js-core').glob('*.wasm*'):
 # Inline the two app scripts so a cached HTML document never mixes versions.
 index=out/'index.html'
 html=index.read_text()
-for name in ['sync-core.js','v2.js']:
+for name in ['sync-core.js','wave-reader.js','v2.js']:
     script=(out/name).read_text().replace('</script','<\\/script')
     html=html.replace('<script src="'+name+'"></script>','<script>\n'+script+'\n</script>')
 index.write_text(html)
