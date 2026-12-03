@@ -165,8 +165,11 @@ function matchScaleDriver(name,drivers,context={}){
 }
 function matchScaleRoute(row,routes,context={}){
  const code=x=>norm(x).replace(/^(?:cpm|am1?|pm1?|sd1?)[_-]/,'').replace(/[_-](?:cpm|am1?|pm1?|sd1?)$/,'').replace(/\s/g,'');
- const codes=new Set([row.code,row.originalCode,row.newCode].filter(Boolean).map(code));const pool=routes.filter(r=>r.date===context.date&&r.shiftId===context.shiftId&&r.status!=='cancelled');
- const exact=pool.filter(r=>[r.code,r.planOriginalCode,r.planNewCode].filter(Boolean).some(x=>codes.has(code(x))));
+ // Only the effective ("Nova rota") code identifies an operational route.
+ // "Rota" / originalCode is provenance and must never match a different route.
+ const effective=code(row.newCode||row.code||'');
+ const pool=routes.filter(r=>r.date===context.date&&r.shiftId===context.shiftId&&r.status!=='cancelled');
+ const exact=effective?pool.filter(r=>[r.code,r.planNewCode].filter(Boolean).some(x=>code(x)===effective)):[];
  if(exact.length===1)return {id:exact[0].id,kind:'code'};
  if(exact.length>1)return {id:'',kind:'ambiguous',ids:exact.map(r=>r.id)};
  const regions=[...new Set(row.regionIds||[])].sort().join('|');
