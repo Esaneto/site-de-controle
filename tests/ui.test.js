@@ -22,6 +22,15 @@ test('navegação, layout, ondas e operações preservam ações essenciais',()=
   'function moveOperationDate(', 'function routeCard(', 'function confirmPlan('])
   assert.ok((html+'\n'+v2).includes(name),name+' ausente');
  for(const name of ['importPlan()', 'openWaveImage()', 'createVacancy(false)', 'shareScale()',
-  'operationWaveFilters()', 'batchToolbar()', 'quickResults(quickQuery)'])
+  'operationWaveFilters()', 'batchToolbar()', 'openQuickDriverSearch()'])
   assert.ok(html.includes(name),name+' ausente');
+});
+
+test('ações por ícones e atribuição fora da tela de filtros',()=>{
+ const op=html.slice(html.indexOf('function renderOp(){'),html.indexOf('\nfunction ',html.indexOf('function renderOp(){')+12));
+ assert.match(op,/class="op-action-buttons icon-actions"/);
+ for(const title of ['Importar PDF','Organizar ondas','Criar rota','Atribuir motorista'])assert.ok(op.includes('aria-label="'+title+'"'),title);
+ assert.ok(!op.includes('class="quickbox"'),'busca de motorista não deve ocupar tela principal');
+ assert.ok(html.includes('function openQuickDriverSearch()'));
+ assert.ok(html.includes('class="route-assign-icon"'));
 });
