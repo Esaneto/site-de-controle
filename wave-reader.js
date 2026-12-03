@@ -1,0 +1,105 @@
+/* DECARGO wave-image interpreter — deterministic, local, no guessed assignments. */
+(function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.WaveReader=api})(typeof globalThis!=='undefined'?globalThis:this,function(){
+ 'use strict';
+ const clean=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^\w\s-]/g,' ').replace(/\s+/g,' ').trim();
+ const compact=s=>clean(s).replace(/[^A-Z0-9]/g,'');
+ const codePattern=/^[A-Z]{1,3}[0-9]{1,3}[A-Z]?$/;
+ const numberPattern=/^(?:0?[1-9]|[1-9][0-9]{1,2})$/;
+ const wavePattern=/\b(?:ONDA|WAVE)\s*(?:N[Oº°.]*)?\s*([1-9]\d?)\b|\b([1-9]\d?)\s*(?:A|ª|º)?\s*ONDA\b/i;
+ const slotPattern=/\b(?:VAGA|BOX|DOCA|POSICAO|POSIÇÃO)\s*(?:N[Oº°.]*)?\s*([1-9]\d{0,2})\b/i;
+ function normWord(w){
+  if(!w)return null;const t=clean(w.text||w.str),bbox=w.bbox;
+  const x=Number(w.x??(bbox?(bbox.x0+bbox.x1)/2:NaN)),y=Number(w.y??(bbox?(bbox.y0+bbox.y1)/2:NaN));
+  if(!t||!Number.isFinite(x)||!Number.isFinite(y))return null;
+  const h=Math.max(7,Number(w.h??(bbox?bbox.y1-bbox.y0:12))||12);
+  const width=Math.max(7,Number(w.width??(bbox?bbox.x1-bbox.x0:NaN))||t.length*h*.56);
+  return {text:t,x,y,h,width,confidence:Number(w.confidence??w.conf??70)};
+ }
+ function rowsOf(words){
+  const sorted=[...words].sort((a,b)=>a.y-b.y||a.x-b.x),rows=[];
+  for(const w of sorted){let row=rows.filter(r=>Math.abs(r.y-w.y)<=Math.max(6,Math.min(r.h,w.h)*.65)).sort((a,b)=>Math.abs(a.y-w.y)-Math.abs(b.y-w.y))[0];
+   if(!row){row={y:w.y,h:w.h,items:[]};rows.push(row)}row.items.push(w);row.y=(row.y*(row.items.length-1)+w.y)/row.items.length;row.h=Math.max(row.h,w.h)}
+  for(const row of rows){row.items.sort((a,b)=>a.x-b.x);row.text=row.items.map(x=>x.text).join(' ')}
+  return rows.sort((a,b)=>a.y-b.y);
+ }
+ function normalizeCode(s,known){
+  const raw=compact(s);
+  if(known.has(raw))return raw;
+  const m=raw.match(/^([A-Z]{1,3})([0-9OILSB]{1,4})([A-Z]?)$/);
+  if(!m)return '';
+  const fixed=m[1]+m[2].replace(/O/g,'0').replace(/[IL]/g,'1').replace(/S/g,'5').replace(/B/g,'8')+m[3];
+  return known.has(fixed)?fixed:'';
+ }
+ function waveHeaders(rows){
+  const found=[];
+  for(const r of rows){const m=r.text.match(wavePattern);if(m){
+    const words=r.items;const wi=words.findIndex(w=>/^(?:ONDA|WAVE)$/i.test(w.text));
+    const el=words[Math.max(0,wi)]||words[0];found.push({wave:String(Number(m[1]||m[2])),x:el.x,y:r.y,width:Math.max(el.width,70),kind:'title'});
+   }}
+  return found;
+ }
+ function detect(wordsInput,knownInput,options={}){
+  const known=new Set((knownInput||[]).map(x=>compact(typeof x==='string'?x:x.code)).filter(Boolean));
+  const words=(wordsInput||[]).map(normWord).filter(Boolean),rows=rowsOf(words),headers=waveHeaders(rows),warnings=[],candidates=[];
+  const maxWidth=Number(options.width)||Math.max(1,...words.map(w=>w.x+w.width/2));
+  function inferWave(code){
+   const above=headers.filter(h=>h.y<code.y&&code.y-h.y<maxWidth*2);
+   if(!above.length)return '';
+   // In side-by-side blocks, titles are normally near their own column.
+   const scored=above.map(h=>{const dy=code.y-h.y,dx=Math.abs(h.x-code.x);return {...h,score:dy*.56+dx*.88}});
+   scored.sort((a,b)=>a.score-b.score);
+   const best=scored[0],next=scored[1];
+   if(next&&next.wave!==best.wave&&next.score-best.score<Math.max(16,code.h*1.3))return '';
+   return best.wave;
+  }
+  function assignWave(row,code){
+   const direct=row.text.match(wavePattern);return direct?String(Number(direct[1]||direct[2])):inferWave(code);
+  }
+  const used=new Set();
+  for(const row of rows){
+   // OCR may split A17 into A + 17; join adjacent words only when close.
+   const tokens=[];
+   row.items.forEach((w,i)=>{tokens.push(w);const n=row.items[i+1];
+    if(n&&/^[A-Z]{1,3}$/.test(w.text)&&/^[0-9OILSB]{1,3}$/.test(n.text)&&n.x-w.x<(w.width+n.width)/2+Math.max(12,w.h)){
+      tokens.push({...w,text:w.text+n.text,x:(w.x+n.x)/2,width:w.width+n.width});
+    }});
+   for(const word of tokens){const code=normalizeCode(word.text,known);if(!code)continue;
+    const key=code+'|'+Math.round(word.y/7)+'|'+Math.round(word.x/12);
+    if(used.has(key))continue;used.add(key);
+    const directSlot=row.text.match(slotPattern);
+    const rWave=assignWave(row,word);
+    const choices=[];
+    if(directSlot)choices.push({slot:directSlot[1],score:120,kind:'labeled'});
+    // Search numbers on both sides of a route and directly above or below.
+    for(const n of words){
+     if(!numberPattern.test(n.text)||n===word||n.text===code)continue;
+     const dx=Math.abs(n.x-word.x),dy=Math.abs(n.y-word.y);
+     if(dx>Math.max(165,word.h*13)||dy>Math.max(65,word.h*4.7))continue;
+     if(dx<Math.max(15,word.h*.95)&&dy<Math.max(13,word.h*.8))continue;
+     // Favor the same row and explicit labels, but also accept stacked slot/code cells.
+     const sameRow=dy<Math.max(8,word.h*.68);
+     const stacked=dx<Math.max(55,word.h*3.2)&&dy<Math.max(62,word.h*4);
+     if(!sameRow&&!stacked)continue;
+     const nearOtherCode=tokens.some(other=>other!==word&&normalizeCode(other.text,known)&&Math.abs(other.x-n.x)<Math.abs(word.x-n.x)&&Math.abs(other.y-n.y)<Math.abs(word.y-n.y)+7);
+     if(nearOtherCode)continue;
+     choices.push({slot:n.text,score:(sameRow?95:78)-dx*.2-dy*.7,kind:sameRow?'row':'stacked'});
+    }
+    choices.sort((a,b)=>b.score-a.score);
+    let slot=choices[0]?.slot||'',ambiguous=false;
+    if(choices[1]&&choices[0].slot!==choices[1].slot&&choices[0].score-choices[1].score<8&&choices[0].kind!=='labeled'){slot='';ambiguous=true}
+    if(!slot)warnings.push('Rota '+code+': vaga '+(ambiguous?'ambígua':'não reconhecida'));
+    if(!rWave)warnings.push('Rota '+code+': onda não reconhecida');
+    candidates.push({code,wave:rWave,slot:slot.replace(/^0+(?=\d)/,''),score:(slot?55:0)+(rWave?25:0)+Math.max(0,Math.min(20,word.confidence/5)),x:word.x,y:word.y});
+   }
+  }
+  const byCode=new Map();
+  for(const c of candidates){
+   const prev=byCode.get(c.code);
+   if(!prev||c.score>prev.score)byCode.set(c.code,c);
+   else if(prev.score===c.score&&(prev.slot!==c.slot||prev.wave!==c.wave)){byCode.set(c.code,{...c,slot:'',wave:'',score:0});warnings.push('Rota '+c.code+': leituras conflitantes — confira manualmente')}
+  }
+  const result=[...byCode.values()].map(({code,wave,slot,score})=>({code,wave,slot,confidence:score>=87?'alta':score>=72?'média':'baixa'}));
+  return {rows:result,warnings:[...new Set(warnings)],recognized:result.length,complete:result.filter(x=>x.wave&&x.slot).length};
+ }
+ return {detect,rowsOf,normalizeCode};
+});
