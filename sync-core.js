@@ -12,9 +12,9 @@
   if(!d.statuses.some(s=>s.id==='to_assign'))d.statuses.push({id:'to_assign',name:'Atribuir',emoji:'🟡',color:'#a16207'});
   const ids=k=>new Set(d[k].map(x=>x.id)),drivers=ids('drivers'),shifts=ids('shifts'),statuses=ids('statuses'),off=new Set(),active=new Set(),plates=new Set(),codes=new Set();
   for(const s of ['assigned','arrived','loading','out','late','done','rts','vacant','free','cancelled','folga','inactive','blocked'])if(!statuses.has(s))throw Error('Status obrigatório ausente: '+s);
-  for(const f of d.folgas){const key=f.driverId+'|'+f.date;if(!drivers.has(f.driverId)||!/^\d{4}-\d{2}-\d{2}$/.test(f.date)||off.has(key))throw Error('Folga inválida ou duplicada.');off.add(key)}
+  for(const f of d.folgas){const key=f.driverId+'|'+f.date;if((!drivers.has(f.driverId)&&!String(f.driverName||'').trim())||!/^\d{4}-\d{2}-\d{2}$/.test(f.date)||off.has(key))throw Error('Folga inválida ou duplicada.');off.add(key)}
   for(const r of d.routes){
-   if(!Array.isArray(r.regionIds)||!Array.isArray(r.regionNames)||!Array.isArray(r.events)||!shifts.has(r.shiftId)||!statuses.has(r.status)||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||r.driverId&&!drivers.has(r.driverId))throw Error('Rota inválida: '+(r.code||r.id));
+   if(!Array.isArray(r.regionIds)||!Array.isArray(r.regionNames)||!Array.isArray(r.events)||!shifts.has(r.shiftId)||!statuses.has(r.status)||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||(r.driverId&&!drivers.has(r.driverId)&&(!terminal(r.status)||!String(r.driverName||'').trim())))throw Error('Rota inválida: '+(r.code||r.id));
    if(r.code&&r.status!=='cancelled'){const k=r.date+'|'+r.shiftId+'|'+norm(r.code);if(codes.has(k))throw Error('Rota duplicada: '+r.code);codes.add(k)}
    if(r.driverId&&!terminal(r.status)){const dr=d.drivers.find(x=>x.id===r.driverId),p=plate(r.plate??dr.plate);if(active.has(r.driverId))throw Error('Motorista em duas rotas ativas: '+dr.name);if(off.has(r.driverId+'|'+r.date))throw Error('Motorista de folga: '+dr.name);if(!dr.active)throw Error('Motorista inativo: '+dr.name);if(dr.blocked)throw Error('Veículo bloqueado de '+dr.name);if(p!==plate(dr.plate))throw Error('Veículo alterado durante atribuição: '+dr.name);if(p&&plates.has(p))throw Error('Placa em duas rotas ativas: '+p.toUpperCase());active.add(r.driverId);if(p)plates.add(p)}
   }
