@@ -110,9 +110,9 @@ test('disponibilidade: considera todos os ciclos do dia, conclusão, folga, plac
  vm.runInContext(html.slice(start,end),vmContext);
  assert.deepEqual(Array.from(vm.runInContext('availableForOperation().map(d=>d.id)',vmContext)),['c','d','e']);
  const text=vm.runInContext('availabilityText()',vmContext);
- assert.match(text,/C — Utilitário/);
- assert.match(text,/D — Utilitário/);
- assert.match(text,/E — Utilitário/);
- assert.doesNotMatch(text,/A — |B — |F — |G — |H — |I — /);
+ assert.match(text,/• C/);
+ assert.match(text,/• D/);
+ assert.match(text,/• E/);
+ assert.doesNotMatch(text,/• (?:A|B|F|G|H|I)(?:\n|$)/);
  assert.match(html.slice(start,end),/Copiar disponibilidade/);
 });
