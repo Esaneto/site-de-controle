@@ -103,11 +103,38 @@ function parseDecargoPages(pages,regions){
  return {rows:result,layout:layouts.size===1?[...layouts][0]:layouts.size?'misto':'',date:detectedDate,warnings};
 }
 function scaleRegions(text,regions){
- const key=x=>norm(x).replace(/\s+/g,' '), map=new Map();
- for(const r of regions){map.set(key(r.name),r.id);if(r.whatsapp)map.set(key(r.whatsapp),r.id)}
- for(const [id,...labels] of aliases)for(const l of labels)if(regions.some(r=>r.id===id)&&!map.has(key(l)))map.set(key(l),id);
- for(const [label,id] of [['cardoso','g6'],['sao francisco de itabapoana','g4'],['travessao','g1'],['dores de macabu','g1'],['tres vendas','g1'],['sao joaquim','g6']])if(regions.some(r=>r.id===id)&&!map.has(label))map.set(label,id);
- const ids=[],unknown=[];for(const t of String(text||'').split(/\s*[/;,+]\s*/).filter(Boolean)){const id=map.get(key(t));if(id){if(!ids.includes(id))ids.push(id)}else unknown.push(t)}return {regionIds:ids,unknown};
+ const key=x=>norm(x).replace(/[‐‑‒–—−]/g,'-').replace(/\s*\(\s*\d+\s*\)/g,'').replace(/\b(?:cluster|regiao|municipio|cidade|bairro|localidade|distrito)\s*:\s*/g,'').replace(/[.!?]+$/g,'').replace(/\s+/g,' ').trim();
+ const map=new Map(),active=new Set(regions.map(r=>r.id));
+ const add=(name,id)=>{const k=key(name);if(k&&active.has(id)&&!map.has(k))map.set(k,id)};
+ for(const r of regions){add(r.name,r.id);if(r.whatsapp)add(r.whatsapp,r.id)}
+ for(const [id,...labels] of aliases)for(const l of labels)add(l,id);
+ const localities={
+  g1:['travessao','travessão','dores de macabu','tres vendas','três vendas','santo amaro de campos','santo amaro','santo amaro dos campos','conselheiro josino','santa maria de campos','santa maria','santo eduardo','tocos','guarus de campos','parque aeroporto de campos','ibitioca','ibitioca de campos','mussurepe','mussurepe de campos','baixada campista','sao sebastiao de campos','são sebastião de campos','campo novo de campos','saturnino braga','sao martinho','são martinho','sao benedito de campos','são benedito de campos','campo limpo','caxeta','morro do coco de campos'],
+  g2:['guarus','jardim carioca','parque guarus','parque santa rosa','parque alvorada','parque calabouco','parque eldorado','custodopolis','custodópolis','parque sao silvestre','parque são silvestre'],
+  g3:['atafona','grussai','grussaí','sao joao da barra','são joão da barra','sao joaquim de sao joao da barra'],
+  g4:['sao francisco de itabapoana','são francisco de itabapoana','sao francisco do itabapoana','barra do itabapoana','gargaú','gargau','travessao de barra'],
+  g6:['sao joaquim','são joaquim'],
+  g10:['baixada','baixada dos goytacazes'],
+  g12:['morro do coco'],
+  g16:['quissama','quissamã','barra do furado','barra do furado quissama'],
+  g17:['conceicao de macabu','conceição de macabu'],
+  g18:['macae','macaé','lagomar','parque aeroporto','cavaleiros','ajuda de macae','ajuda de macaé']
+ };
+ for(const [id,names] of Object.entries(localities))for(const n of names)add(n,id);
+ const ids=[],unknown=[];
+ for(const raw of String(text||'').split(/\s*[/;,+\n]\s*/).filter(Boolean)){
+  const k=key(raw).replace(/\s+\+\d+$/,'').trim();
+  if(!k||/^\d+$/.test(k))continue;
+  let id=map.get(k);
+  if(!id){
+   // Allow a known locality followed by a count, not an arbitrary fuzzy match.
+   const withoutCount=k.replace(/\s+\d+$/,'');
+   id=map.get(withoutCount);
+  }
+  if(id){if(!ids.includes(id))ids.push(id)}
+  else unknown.push(raw.trim());
+ }
+ return {regionIds:ids,unknown};
 }
 function matchScaleDriver(name,drivers,context={}){
  const tokens=x=>norm(x).replace(/\s+[-–—]\s+(?:vuc|hr|pp|van|utilitario)\b.*$/,'').replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(t=>t&&!['de','da','do','das','dos','e'].includes(t));
