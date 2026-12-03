@@ -34,3 +34,15 @@ test('localidade desconhecida continua sinalizada, sem classificação inventada
  const v=C.scaleRegions('Santo Amaro / Localidade Inexistente',base().regions);
  assert.deepEqual(v.regionIds,['g1']);assert.deepEqual(v.unknown,['Localidade Inexistente']);
 });
+
+test('permite excluir cadastro mantendo histórico, folga e ajudante por ID antigo',()=>{
+ const s=base();
+ s.routes=[{...r('H1'),status:'done',driverName:'Teste 1'}];
+ s.folgas=[{id:'f1',driverId:'d',date:'2026-12-02',driverName:'Teste 1'}];
+ s.helpers=[{id:'h1',name:'Ajudante',driver:'d'}];
+ s.drivers=s.drivers.filter(x=>x.id!=='d');
+ assert.doesNotThrow(()=>C.validate(s));
+ assert.equal(s.helpers[0].driver,'d');
+ s.routes[0].status='out';
+ assert.throws(()=>C.validate(s),/Rota inválida/);
+});
