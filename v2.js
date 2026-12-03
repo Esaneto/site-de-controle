@@ -161,7 +161,7 @@ async function readPlanPDF(f){
 }
 function loadParsedPlan(){
  const p=planContext.parsed,cycle=String(sh(planContext.shift)?.name||planContext.shift).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1');
- planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:planContext.codeMode==='original'?x.originalCode:x.code,originalCode:x.originalCode,newCode:x.code,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
+ planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:planContext.codeMode==='original'?x.originalCode:x.code,originalCode:x.originalCode,newCode:x.code,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',wave:x.wave||'',vaga:x.vaga||'',plate:x.plate||'',notes:x.notes||'',clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
  if(hasScaleDrivers())prepareScaleMatches();
  renderPlan();
 }
