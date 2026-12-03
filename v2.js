@@ -122,16 +122,36 @@ function planDateFromFilename(name,selected){
  let y,m,d;if(full){[,y,m,d]=full}else if(short){[,d,m,y]=short;y=y||selected.slice(0,4)}else return '';
  const iso=y+'-'+m+'-'+d,dt=new Date(iso+'T12:00:00Z');return Number.isFinite(dt.getTime())&&dt.toISOString().slice(0,10)===iso?iso:'';
 }
+
+function planPlateKey(p){return String(p||'').toUpperCase().replace(/^SDD[\s-]*/,'').replace(/[^A-Z0-9]/g,'')}
+function planPlateMatches(plate){
+ const key=planPlateKey(plate);
+ return key?db.drivers.filter(d=>d.active&&!d.rosterRetired&&planPlateKey(d.plate)===key):[];
+}
+function planPdfAssessment(parsed){
+ const p=parsed||{},rows=p.rows||[],expected=Number(p.expectedCount)||0,pageCount=Number(p.pageCount)||0,pageCounts=p.pageCounts||[];
+ const discrepancies=[];
+ if(expected&&rows.length!==expected)discrepancies.push('O documento informa '+expected+' rotas, mas foram reconhecidas '+rows.length+'. Importação bloqueada para evitar perda de rotas.');
+ if(pageCount&&pageCounts.length===pageCount&&pageCounts.reduce((sum,x)=>sum+x,0)!==rows.length)discrepancies.push('A soma das rotas por página não corresponde ao total identificado.');
+ const codes=new Set();
+ for(const r of rows){
+  const key=(r.sourceCycle||'')+'|'+(r.code||'');
+  if(codes.has(key))discrepancies.push('Rota repetida no PDF: '+r.code);
+  codes.add(key);
+ }
+ return {expected,pageCount,pageCounts,discrepancies,complete:!!rows.length&&!discrepancies.length};
+}
 async function readPlanPDF(f){
  if(!f)return;if(f.size>30*1024*1024){show('Arquivo muito grande','<p>O limite é de 30 MB.</p>');return}
  const ctx=planContext||{date,shift};planContext=ctx;
  show('Lendo planejamento','<p>Identificando as rotas, regiões e veículos automaticamente…</p><div id="err" class="error"></div>');
- let pdf,parsed=null,localError='';
+ let pdf,parsed=null,localError='',pageTotal=0;
  try{
   const lib=await import('./pdfjs/pdf.min.mjs');
   lib.GlobalWorkerOptions.workerSrc=new URL('./pdfjs/pdf.worker.min.mjs',location.href).href;
   pdf=await lib.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false,useSystemFonts:true,disableFontFace:true,cMapUrl:new URL('./pdfjs/cmaps/',location.href).href,cMapPacked:true,standardFontDataUrl:new URL('./pdfjs/standard_fonts/',location.href).href}).promise;
   if(pdf.numPages>120)throw Error('PDF acima de 120 páginas.');
+  pageTotal=pdf.numPages;
   let pages=[];
   for(let p=1;p<=pdf.numPages;p++){
    const page=await pdf.getPage(p),content=await page.getTextContent(),vp=page.getViewport({scale:1});
@@ -140,18 +160,19 @@ async function readPlanPDF(f){
   parsed=SyncCore.parseDecargoPages(pages,db.regions);const scale=SyncCore.parseScalePages(pages,db.regions);const quality=p=>({rows:p?.rows?.length||0,names:(p?.rows||[]).filter(r=>r.driverName).length});const fixed=quality(parsed),semantic=quality(scale);if(semantic.rows&&(semantic.rows>fixed.rows||(semantic.rows===fixed.rows&&semantic.names>fixed.names)))parsed=scale;
  }catch(e){localError=e.message||'Leitura local indisponível.'}finally{if(pdf)await pdf.destroy().catch(()=>{})}
  if(planContext!==ctx)return;
- const incomplete=p=>!p||!p.rows?.length||p.warnings?.length||p.rows.some(r=>!r.regionIds?.length||(!r.modal&&!r.driverName));
+ const incomplete=p=>!p||!p.rows?.length||!planPdfAssessment(p).complete||p.warnings?.length||p.rows.some(r=>!r.regionIds?.length||(!r.modal&&!r.driverName)||(!r.plate&&!r.driverName));
  // Use the independent, tested extractor when the device reader cannot recover the table.
  if(incomplete(parsed)&&navigator.onLine&&f.size<=10*1024*1024&&location.protocol!=='file:'){
   try{
    show('Lendo planejamento','<p>Conferindo a tabela com o leitor alternativo da DECARGO…</p>');
    const response=await fetch('/api/parse-plan',{method:'POST',headers:{'Content-Type':'application/pdf',Authorization:'Bearer '+syncConfig.key},body:f,cache:'no-store',signal:AbortSignal.timeout(45000)});
    let result=await response.json();if(!response.ok)throw Error(result.error||'Leitura alternativa indisponível.');
-   if(result.pages?.length&&!result.rows?.length)result=SyncCore.parseScalePages(result.pages,db.regions);if(result.rows?.length){const score=p=>(p.rows?.length||0)*10+(p.rows||[]).filter(x=>x.driverName).length*5+(p.rows||[]).filter(x=>x.wave||x.vaga||x.plate||x.neighborhoodText).length*2-(p.warnings?.length||0);if(!parsed?.rows?.length||score(result)>score(parsed))parsed=result;}
+   if(result.pages?.length&&!result.rows?.length)result=SyncCore.parseScalePages(result.pages,db.regions);if(result.rows?.length){const score=p=>(planPdfAssessment(p).complete?10000:0)+(p.rows?.length||0)*10+(p.rows||[]).filter(x=>x.plate).length*4+(p.rows||[]).filter(x=>x.driverName).length*5+(p.rows||[]).filter(x=>x.wave||x.vaga||x.neighborhoodText).length*2-(p.warnings?.length||0);if(!parsed?.rows?.length||score(result)>score(parsed))parsed=result;}
   }catch(e){localError=e.message||localError}
  }
  if(planContext!==ctx)return;
  if(!parsed?.rows?.length){show('PDF não reconhecido','<p class="notice warning">'+esc(localError||'Não encontrei rotas neste documento.')+'</p><p>'+(!navigator.onLine?'Conecte-se à internet para usar o leitor alternativo.':'Use um PDF com rotas, regiões ou cidades e, quando disponíveis, nomes de motoristas. Documentos sem texto selecionável podem não ser reconhecidos.')+'</p><button class="primary" onclick="importPlan()">Selecionar outro PDF</button>');return}
+ parsed.pageCount ||= pageTotal||1;parsed.pageCounts ||= [];
  planContext.parsed=parsed;planContext.codeMode='new';planContext.importStatus='to_assign';planContext.completionTime='';for(const row of parsed.rows)if(!row.sourceCycle)row.sourceCycle=String(sh(ctx.shift)?.name||ctx.shift).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1');
  planContext.date=parsed.date||planDateFromFilename(f.name,ctx.date)||ctx.date;
  const cycles=[...new Set(parsed.rows.map(r=>r.sourceCycle))],match=db.shifts.find(s=>!s.inactive&&cycles.includes(String(s.name||s.id).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1')));
@@ -161,7 +182,7 @@ async function readPlanPDF(f){
 }
 function loadParsedPlan(){
  const p=planContext.parsed,cycle=String(sh(planContext.shift)?.name||planContext.shift).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1');
- planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:planContext.codeMode==='original'?x.originalCode:x.code,originalCode:x.originalCode,newCode:x.code,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',wave:x.wave||'',vaga:x.vaga||'',plate:x.plate||'',notes:x.notes||'',clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
+ planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:planContext.codeMode==='original'?x.originalCode:x.code,originalCode:x.originalCode,newCode:x.code,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',wave:x.wave||'',vaga:x.vaga||'',plate:x.plate||'',externalDriverId:x.externalDriverId||'',page:x.page||0,notes:x.notes||'',clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
  if(hasScaleDrivers())prepareScaleMatches();
  renderPlan();
 }
@@ -212,8 +233,9 @@ function renderPlan(){
  show('Importar planejamento',planHeader()+(planContext.parsed?.warnings?.length?'<details open><summary class="notice warning">'+planContext.parsed.warnings.length+' alerta(s) na leitura do PDF — confira antes de importar</summary><p class="notice warning">'+planContext.parsed.warnings.slice(0,25).map(esc).join(' | ')+'</p></details>':'')+(planRows.length?'<button class="primary" onclick="confirmPlan()">Importar '+planRows.length+' rotas</button>':'<p class="notice warning">Nenhuma rota corresponde a este ciclo.</p>')+planRows.map((r,i)=>'<div class="card" style="margin:6px 0;padding:9px"><div class="row" style="align-items:center;justify-content:space-between"><strong>'+esc(r.code)+'</strong><small class="muted">'+(existing(r)?'Já cadastrada':hasScaleDrivers()?(r.driverId?'Driver reconhecido':'Conferir driver'):'Sem driver')+'</small></div><div>'+esc(r.regions||'Região não identificada')+'</div><small>'+esc(r.modal||'Modal não identificado')+'</small>'+(hasScaleDrivers()?scaleMatchInfo(r,i):'')+'<details '+(!r.regions?'open':'')+'><summary style="font-size:12px;color:var(--muted)">Editar, se necessário</summary><label class="choice"><input type="checkbox" '+(r.include?'checked':'')+' onchange="planRows['+i+'].include=this.checked"> Incluir esta rota</label><div class="two"><div>'+field('pc'+i,'Rota',r.code)+'</div><div>'+field('pm'+i,'Modal indicado',r.modal)+'</div></div>'+field('pr'+i,'Cidades / regiões',r.regions)+'</details></div>').join('')+'<div id="err" class="error"></div>'+(planRows.length?'<button class="primary" onclick="confirmPlan()">Confirmar importação</button>':''));
 }
 function pullPlan(){planRows.forEach((r,i)=>{r.code=val('pc'+i);r.modal=val('pm'+i);r.regions=val('pr'+i)})}
-function confirmPlan(){if(hasScaleDrivers())return confirmScaleImport();if(!planContext||!db.shifts.some(s=>s.id===planContext.shift&&!s.inactive))return error('Ciclo não disponível.');pullPlan();const chosen=planRows.filter(r=>r.include),seen=new Set(),created=[];if(!chosen.length)return error('Selecione pelo menos uma rota.');const old=clone(db);try{for(const r of chosen){const code=r.code.trim().toUpperCase();if(!code)throw Error('Informe todas as rotas.');const key=norm(code);if(seen.has(key))throw Error('Rota duplicada na conferência: '+code);seen.add(key);const existing=db.routes.find(x=>x.date===planContext.date&&x.shiftId===planContext.shift&&x.status!=='cancelled'&&(norm(x.code)===key||(r.originalCode&&r.newCode&&x.planOriginalCode===r.originalCode&&x.planNewCode===r.newCode)));if(existing){if(r.cityText)existing.planCity=r.cityText;if(r.neighborhoodText)existing.planNeighborhoods=r.neighborhoodText;if(r.clusters?.length)existing.planClusters=r.clusters;if(r.wave&&/^\d+$/.test(String(r.wave)))existing.wave=Number(r.wave);if(r.vaga)existing.vaga=r.vaga;if(r.plate)existing.planPlate=r.plate;if(r.notes)existing.planNotes=r.notes;created.push(null);continue;}const names=r.regions.split('/').map(x=>x.trim()).filter(Boolean),regionIds=[];for(const name of names){const g=db.regions.find(x=>norm(x.name)===norm(name)||norm(x.whatsapp)===norm(name));if(!g)throw Error(code+': região não cadastrada: '+name);if(!regionIds.includes(g.id))regionIds.push(g.id)}if(!regionIds.length)throw Error(code+': informe as cidades/regiões.');let route={id:uid(),date:planContext.date,shiftId:planContext.shift,shiftName:sh(planContext.shift).name,code,vaga:r.vaga||'',wave:/^\d+$/.test(String(r.wave))?Number(r.wave):0,planPlate:r.plate||'',planNotes:r.notes||'',regionIds,regionNames:regionIds.map(reg),planCity:r.cityText||'',planNeighborhoods:r.neighborhoodText||'',planClusters:r.clusters||[],planModal:r.modal.trim(),planOriginalCode:r.originalCode||'',planNewCode:r.newCode||'',notes:'',driverId:'',driverName:'',driverNick:'',plate:'',modalName:'',status:'vacant',late:false,createdAt:now(),events:[]};event(route,'importação planejamento','vacant');created.push(route)}if(!created.length)return error('Todas as rotas selecionadas já existem.');db.routes.push(...created.filter(Boolean));SyncCore.validate(db);if(!persist())throw Error('Falha ao salvar as rotas.');closeSheet();date=planContext.date;shift=planContext.shift;filter='all';search='';render();toast(created.length+' rotas importadas · '+(chosen.length-created.length)+' já existentes')}catch(e){db=old;error(e.message)}}
+function confirmPlan(){const validation=planPdfAssessment(planContext?.parsed);if(!validation.complete)return error(validation.discrepancies.join(' | ')||'PDF sem rotas válidas.');if(hasScaleDrivers())return confirmScaleImport();if(!planContext||!db.shifts.some(s=>s.id===planContext.shift&&!s.inactive))return error('Ciclo não disponível.');pullPlan();const chosen=planRows.filter(r=>r.include),seen=new Set(),created=[];if(!chosen.length)return error('Selecione pelo menos uma rota.');const old=clone(db);try{for(const r of chosen){const code=r.code.trim().toUpperCase();if(!code)throw Error('Informe todas as rotas.');const key=norm(code);if(seen.has(key))throw Error('Rota duplicada na conferência: '+code);seen.add(key);const existing=db.routes.find(x=>x.date===planContext.date&&x.shiftId===planContext.shift&&x.status!=='cancelled'&&(norm(x.code)===key||(r.originalCode&&r.newCode&&x.planOriginalCode===r.originalCode&&x.planNewCode===r.newCode)));if(existing){if(r.cityText)existing.planCity=r.cityText;if(r.neighborhoodText)existing.planNeighborhoods=r.neighborhoodText;if(r.clusters?.length)existing.planClusters=r.clusters;if(r.wave&&/^\d+$/.test(String(r.wave)))existing.wave=Number(r.wave);if(r.vaga)existing.vaga=r.vaga;if(r.plate)existing.planPlate=r.plate;if(r.notes)existing.planNotes=r.notes;created.push(null);continue;}const names=r.regions.split('/').map(x=>x.trim()).filter(Boolean),regionIds=[];for(const name of names){const g=db.regions.find(x=>norm(x.name)===norm(name)||norm(x.whatsapp)===norm(name));if(!g)throw Error(code+': região não cadastrada: '+name);if(!regionIds.includes(g.id))regionIds.push(g.id)}if(!regionIds.length)throw Error(code+': informe as cidades/regiões.');let route={id:uid(),date:planContext.date,shiftId:planContext.shift,shiftName:sh(planContext.shift).name,code,vaga:r.vaga||'',wave:/^\d+$/.test(String(r.wave))?Number(r.wave):0,planPlate:r.plate||'',planNotes:r.notes||'',regionIds,regionNames:regionIds.map(reg),planCity:r.cityText||'',planNeighborhoods:r.neighborhoodText||'',planClusters:r.clusters||[],planModal:r.modal.trim(),planOriginalCode:r.originalCode||'',planNewCode:r.newCode||'',notes:'',driverId:'',driverName:'',driverNick:'',plate:'',modalName:'',status:'vacant',late:false,createdAt:now(),events:[]};event(route,'importação planejamento','vacant');created.push(route)}if(!created.length)return error('Todas as rotas selecionadas já existem.');db.routes.push(...created.filter(Boolean));SyncCore.validate(db);if(!persist())throw Error('Falha ao salvar as rotas.');closeSheet();date=planContext.date;shift=planContext.shift;filter='all';search='';render();toast(created.length+' rotas importadas · '+(chosen.length-created.length)+' já existentes')}catch(e){db=old;error(e.message)}}
 function confirmScaleImport(){
+ const validation=planPdfAssessment(planContext?.parsed);if(!validation.complete)return error(validation.discrepancies.join(' | ')||'PDF sem rotas válidas.');
  pullPlan();const ctx=planContext,chosen=planRows.filter(r=>r.include),status=ctx.importStatus||'to_assign';
  if(!chosen.length)return error('Selecione pelo menos uma rota.');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(ctx.date)||!db.shifts.some(s=>s.id===ctx.shift&&!s.inactive))return error('Data ou ciclo inválido.');
