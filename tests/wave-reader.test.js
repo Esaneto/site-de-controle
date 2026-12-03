@@ -81,3 +81,51 @@ test('two stacked dock boards use nearest preceding wave heading',()=>{
  assert.deepEqual(res.rows.find(x=>x.code==='A17')&&[res.rows.find(x=>x.code==='A17').wave,res.rows.find(x=>x.code==='A17').slot],['1','3']);
  assert.deepEqual(res.rows.find(x=>x.code==='F4')&&[res.rows.find(x=>x.code==='F4').wave,res.rows.find(x=>x.code==='F4').slot],['2','3']);
 });
+
+test('real dock-board references from five waves, including 3 rows and empty docks',()=>{
+ const references=[
+ {wave:'1',cells:{1:'A14',3:'A15',5:'A8',7:'B5',9:'B11',11:'R8',13:'C7',15:'C11',17:'C13',19:'D4',21:'D6',23:'D7',25:'D15',27:'D13',29:'D9',31:'F7',33:'A12',35:'D3',37:'B3',39:'A6',41:'C4',43:'F12'}},
+ {wave:'2',cells:{2:'R3',4:'F3',6:'N22',8:'F4',10:'N21',12:'N23',14:'G9',16:'R1',18:'A9',20:'B8',22:'B9',24:'R18',26:'B14',28:'B16',30:'A11',32:'B13',34:'B17',36:'B15',38:'C3',40:'C10',42:'R4'}},
+ {wave:'3',cells:{1:'G7',3:'R10',5:'G10',7:'R11',9:'G3',13:'D10',15:'C5',17:'R14',19:'B4',21:'G11',23:'G4',25:'C6',27:'D11',29:'R9',31:'A16',33:'R16',35:'R17',37:'C15',39:'D14',41:'B10',43:'B18',44:'A18'}},
+ {wave:'4',cells:{2:'D5',4:'N18',6:'N20',8:'N19',10:'D16',12:'F6',14:'G6',16:'G5',18:'R2',20:'F5',22:'G8',24:'R6',26:'D8',28:'R15',30:'C12',31:'F8',32:'R19',33:'R21',34:'F13',35:'F10',36:'F9',37:'R20',38:'F11',39:'R22',40:'A13',41:'F14',42:'A7',43:'R13',44:'A10'}},
+ {wave:'5',cells:{1:'F2',2:'R7',3:'A3',5:'A4',7:'G2',8:'B6',9:'B2',12:'B1',14:'C1',15:'B12',16:'D2',18:'D1',20:'C2',21:'R5',22:'F1',24:'A1',26:'G1',28:'A5',30:'A2',32:'C8',34:'R12',36:'B7',38:'A17',40:'C14',42:'D12',44:'C9'}}
+ ];
+ const allCodes=[...new Set(references.flatMap(r=>Object.values(r.cells)))];
+ const words=[];
+ for(let idx=0;idx<references.length;idx++){
+  const base=idx*270;
+  words.push(word('Onda',35,base+12,12),word(references[idx].wave,95,base+12,12),word('Docas',185,base+12,12),word('internas',240,base+12,12));
+  for(let slot=1;slot<=72;slot++){
+   const col=slot<=23?slot-1:slot<=46?slot-24:slot<=69?slot-47:slot-70;
+   const row=slot<=23?0:slot<=46?1:slot<=69?2:3;
+   const x=205+col*48,y=base+60+row*46;
+   words.push(word(String(slot),x,y,11));
+   const code=references[idx].cells[slot];if(code)words.push(word(code,x,y+17,11));
+  }
+ }
+ const actual=WaveReader.detect(words,allCodes,{width:1500});
+ for(const ref of references)for(const [slot,code] of Object.entries(ref.cells)){
+  const found=actual.rows.find(r=>r.code===code);
+  assert.ok(found,'missing '+code);
+  assert.equal(found.wave,ref.wave,code+' wrong wave');
+  assert.equal(found.slot,slot,code+' wrong dock');
+ }
+ assert.equal(actual.complete,references.reduce((s,r)=>s+Object.keys(r.cells).length,0));
+});
+test('dock-grid position shifts and scales across many cases',()=>{
+ for(let variant=0;variant<80;variant++){
+  const scale=.7+(variant%7)*.12,pitch=33*scale+15;
+  const baseX=140+(variant%5)*22,baseY=25+(variant%3)*17;
+  const words=[word('Onda',20,baseY,11),word('5',85,baseY,11)];
+  for(let n=1;n<=23;n++){
+   const x=baseX+(n-1)*pitch;
+   words.push(word(String(n),x,baseY+38,9));
+  }
+  words.push(word('A17',baseX+14*pitch,baseY+53,9));
+  const result=WaveReader.detect(words,['A17'],{width:1700});
+  const row=result.rows.find(r=>r.code==='A17');
+  assert.ok(row,'variant '+variant);
+  assert.equal(row.wave,'5','wave variant '+variant);
+  assert.equal(row.slot,'15','slot variant '+variant);
+ }
+});
