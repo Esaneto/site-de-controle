@@ -53,6 +53,50 @@
   return found;
  }
 
+
+ // Dock-board format: each numbered dock is a cell with its route directly below.
+ // Unlike a generic table, 1..72 are positions and must not be confused with wave IDs.
+ function detectDockGrid(words,known,headers){
+  const candidates=[],warnings=[];
+  const waveHeads=headers.filter(h=>h.wave&&Number(h.wave)<=30).sort((a,b)=>a.y-b.y);
+  if(!waveHeads.length)return {rows:[],warnings};
+  const routeWords=words.filter(w=>normalizeCode(w.text,known));
+  const numbers=words.filter(w=>numberPattern.test(w.text)&&Number(w.text)>=1&&Number(w.text)<=150);
+  // Estimate column pitch from consecutive dock numbers (e.g. 1,2,3...23).
+  const rows=rowsOf(numbers),pitches=[];
+  for(const row of rows){
+   for(let i=1;i<row.items.length;i++){
+    const a=row.items[i-1],b=row.items[i],dx=b.x-a.x;
+    if(Number(b.text)===Number(a.text)+1&&dx>12&&dx<180)pitches.push(dx);
+   }
+  }
+  pitches.sort((a,b)=>a-b);
+  const pitch=pitches.length?pitches[Math.floor(pitches.length/2)]:null;
+  if(!pitch||pitch<14)return {rows:[],warnings};
+  const used=new Set();
+  for(const route of routeWords){
+   const code=normalizeCode(route.text,known);
+   const nearest=numbers.map(n=>({n,dx:Math.abs(n.x-route.x),dy:route.y-n.y}))
+    .filter(p=>p.dy>Math.max(3,route.h*.25)&&p.dy<Math.max(38,route.h*3.4)&&p.dx<Math.max(11,pitch*.43))
+    .sort((a,b)=>a.dx/pitch+a.dy/60-(b.dx/pitch+b.dy/60))[0];
+   if(!nearest)continue;
+   const n=nearest.n;
+   const wave=waveHeads.filter(h=>h.y<route.y).sort((a,b)=>b.y-a.y)[0];
+   if(!wave)continue;
+   const key=code+'|'+n.text+'|'+wave.wave;
+   if(used.has(key))continue;used.add(key);
+   candidates.push({code,wave:wave.wave,slot:String(Number(n.text)),confidence:'alta'});
+  }
+  const byCode=new Map();
+  for(const row of candidates){
+   const old=byCode.get(row.code);
+   if(old&&(old.wave!==row.wave||old.slot!==row.slot)){
+    byCode.set(row.code,{code:row.code,wave:'',slot:'',confidence:'baixa'});
+    warnings.push('Rota '+row.code+': duas vagas ou ondas diferentes na mesma imagem.');
+   }else if(!old)byCode.set(row.code,row);
+  }
+  return {rows:[...byCode.values()],warnings};
+ }
  function detect(wordsInput,knownInput,options={}){
   const known=new Set((knownInput||[]).map(x=>compact(typeof x==='string'?x:x.code)).filter(Boolean));
   const words=(wordsInput||[]).map(normWord).filter(Boolean),rows=rowsOf(words),headers=waveHeaders(rows),warnings=[],candidates=[];
@@ -126,8 +170,11 @@
     candidates.push({code,wave:rWave,slot:slot.replace(/^0+(?=\d)/,''),score:(slot?55:0)+(rWave?25:0)+Math.max(0,Math.min(20,word.confidence/5)),x:word.x,y:word.y});
    }
   }
-  const byCode=new Map();
+  const grid=detectDockGrid(words,known,headers);
+  warnings.push(...grid.warnings);
+  const byCode=new Map(grid.rows.map(r=>[r.code,{...r,score:r.wave&&r.slot?150:0}]));
   for(const c of candidates){
+   if(byCode.has(c.code)&&byCode.get(c.code).score>=150)continue;
    const prev=byCode.get(c.code);
    if(!prev||c.score>prev.score)byCode.set(c.code,c);
    else if(prev.score===c.score&&(prev.slot!==c.slot||prev.wave!==c.wave)){byCode.set(c.code,{...c,slot:'',wave:'',score:0});warnings.push('Rota '+c.code+': leituras conflitantes — confira manualmente')}
@@ -135,5 +182,5 @@
   const result=[...byCode.values()].map(({code,wave,slot,score})=>({code,wave,slot,confidence:score>=87?'alta':score>=72?'média':'baixa'}));
   return {rows:result,warnings:[...new Set(warnings)],recognized:result.length,complete:result.filter(x=>x.wave&&x.slot).length};
  }
- return {detect,rowsOf,normalizeCode};
+ return {detect,detectDockGrid,rowsOf,normalizeCode};
 });
