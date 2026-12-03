@@ -46,3 +46,15 @@ test('permite excluir cadastro mantendo histórico, folga e ajudante por ID anti
  s.routes[0].status='out';
  assert.throws(()=>C.validate(s),/Rota inválida/);
 });
+
+test('Nova rota prevalece sobre rota antiga em correspondências',()=>{
+ const routes=[
+  {id:'antiga',code:'G1',planOriginalCode:'G1',planNewCode:'A1',date:'2026-12-03',shiftId:'pm1',status:'vacant',regionIds:['g18'],planModal:'Vuc LM 2026'},
+  {id:'correta',code:'F2',planOriginalCode:'G7',planNewCode:'F2',date:'2026-12-03',shiftId:'pm1',status:'vacant',regionIds:['g18'],planModal:'Vuc LM 2026'}
+ ];
+ const p=C.matchScaleRoute({code:'F2',newCode:'F2',originalCode:'G1',regionIds:['g18'],modal:'Vuc LM 2026'},routes,{date:'2026-12-03',shiftId:'pm1'});
+ assert.equal(p.kind,'code');
+ assert.equal(p.id,'correta');
+ const onlyOld=C.matchScaleRoute({code:'F2',newCode:'F2',originalCode:'G1',regionIds:[],modal:''},routes.slice(0,1),{date:'2026-12-03',shiftId:'pm1'});
+ assert.equal(onlyOld.kind,'new');
+});
