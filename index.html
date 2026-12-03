@@ -286,21 +286,24 @@ function planRosterImport(fileData){
   duplicate.add(k);
  }
  const next=clone(db),existing=[...next.drivers],claimed=new Set(),kept=new Set();
+ const nameCounts=new Map();for(const e of source){const k=rosterNameKey(e.name);nameCounts.set(k,(nameCounts.get(k)||0)+1)}
  const summary={newCount:0,updatedCount:0,removed:[],held:[],kept:0,total:source.length,helperCount:next.helpers.length,review:source.filter(x=>x.review).length};
  const match=(entry)=>{
   const key=rosterNameKey(entry.name),p=plateKey(entry.plate),phone=String(entry.phone||'').replace(/\D/g,'');
   const available=existing.filter(d=>!claimed.has(d.id));
   const sameName=available.filter(d=>rosterNameKey(d.name)===key||rosterNameKey(d.nick)===key);
-  if(sameName.length===1)return sameName[0];
-  if(sameName.length>1){
+  if(sameName.length===1&&nameCounts.get(key)===1)return sameName[0];
+  if(sameName.length){
    const byPlate=sameName.find(d=>plateKey(d.plate)===p&&p);
    if(byPlate)return byPlate;
    const byPhone=sameName.find(d=>phone&&String(d.phone||'').replace(/\D/g,'')===phone);
    if(byPhone)return byPhone;
   }
-  // Correct typos only if both the plate and the first two name tokens agree.
-  const parts=key.split(' ');
-  const plateMatches=available.filter(d=>p&&plateKey(d.plate)===p&&rosterNameKey(d.name).split(' ').slice(0,2).join(' ')===parts.slice(0,2).join(' '));
+  // Keep history and helper links on spelling changes, without confusing a different person using the same plate.
+  const first=key.split(' ')[0];
+  const phoneMatches=available.filter(d=>phone&&String(d.phone||'').replace(/\D/g,'')===phone&&rosterNameKey(d.name).split(' ')[0]===first);
+  if(phoneMatches.length===1)return phoneMatches[0];
+  const plateMatches=available.filter(d=>p&&plateKey(d.plate)===p&&rosterNameKey(d.name).split(' ')[0]===first);
   if(plateMatches.length===1)return plateMatches[0];
   return null;
  };
@@ -321,7 +324,7 @@ function planRosterImport(fileData){
      cycle:String(item.cycle||'').trim()||old.cycle||'',
      rosterNotes:String(item.notes||'').trim(),
      review:!!item.review||!!old.review,
-     blocked:!!item.blocked||!!old.blocked,updatedAt:now()};
+     blocked:open?!!old.blocked:!!item.blocked||!!old.blocked,updatedAt:now()};
    if(!open){fields.plate=p||old.plate||'';fields.modal=modal}
    Object.assign(old,fields);
    summary.updatedCount++;
