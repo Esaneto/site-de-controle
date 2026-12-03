@@ -146,7 +146,12 @@ function parseScalePages(pages,regions){
  ['region',/^(?:cidade(?:s)?|regiao(?:es)?|destino(?:s)?|municipio(?:s)?|localidade(?:s)?|area|bairro(?:s)?|rota destino)$/],
  ['modal',/^(?:modal|tipo(?: de veiculo)?|veiculo|categoria do veiculo)$/],
  ['status',/^(?:status|situacao)$/],
- ['cycle',/^(?:ciclo|turno|onda|escala)$/]
+ ['cycle',/^(?:ciclo|turno|escala)$/],
+ ['wave',/^(?:onda|wave|numero da onda)$/],
+ ['vaga',/^(?:vaga|doca|posicao|numero da vaga|box)$/],
+ ['plate',/^(?:placa|placa do veiculo)$/],
+ ['neighborhood',/^(?:bairro(?:s)?|localidades|distritos)$/],
+ ['notes',/^(?:observacao|observacoes|obs|comentario|comentarios)$/]
  ];
  const classify=s=>types.find(([,rx])=>rx.test(k(s)))?.[0]||'';
  for(let pi=0;pi<pages.length;pi++){
@@ -183,7 +188,7 @@ function parseScalePages(pages,regions){
    const mapped=scaleRegions(val.region||'',regions);
    if(mapped.unknown.length)warnings.push(c+': região não reconhecida: '+mapped.unknown.join(', '));
    const statusText=k(val.status),documentStatus=/^(?:finalizou(?: rota)?|finalizada|concluida|concluido)$/.test(statusText)?'done':statusText==='rts'?'rts':'';
-   rows.push({code:c,originalCode:'',sourceCycle:cy,regionIds:mapped.regionIds,regionText:val.region||'',unknownRegions:mapped.unknown,modal:val.modal||modal,driverName:val.driver||'',documentStatus,source:line,page:pi+1});
+   rows.push({code:c,originalCode:'',sourceCycle:cy,regionIds:mapped.regionIds,regionText:val.region||'',unknownRegions:mapped.unknown,modal:val.modal||modal,driverName:val.driver||'',wave:val.wave||'',vaga:val.vaga||'',plate:val.plate||'',neighborhoodText:val.neighborhood||'',notes:val.notes||'',documentStatus,source:line,page:pi+1});
   }
  }
  return {rows,layout:'escala',date,warnings};
