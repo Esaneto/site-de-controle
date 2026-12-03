@@ -390,10 +390,13 @@ function previewRosterImport(input){
  const s=planRosterImport(input).summary;
  const removedText=s.removed.length?'<details><summary>Motoristas que serão removidos ('+s.removed.length+')</summary><div style="max-height:150px;overflow:auto;font-size:.86rem">'+s.removed.map(x=>'<div>'+esc(x)+'</div>').join('')+'</div></details>':'';
  const heldText=s.held.length?'<p class="notice warning"><b>'+s.held.length+' motorista(s) fora da planilha ainda em rota ativa.</b> Permanecerão cadastrados até as rotas serem encerradas. Importe novamente depois.</p>':'';
+ const duplicateText=s.duplicatePlates.length?'<div class="notice warning"><b>⚠ Placas repetidas na planilha ('+s.duplicatePlates.length+')</b><p class="muted">As placas serão importadas como estão, sem mesclar os motoristas.</p>'+s.duplicatePlates.map(x=>'<div><strong>'+esc(x.plate)+'</strong> — '+esc(x.names.join(' / '))+'</div>').join('')+'</div>':'';
+ const nameText=s.nameExpanded.length?'<details><summary>'+s.nameExpanded.length+' nome(s) mais completos preservados</summary>'+s.nameExpanded.map(x=>'<div style="font-size:.85rem;padding:3px 0">'+esc(x.planilha)+' → <strong>'+esc(x.cadastro)+'</strong></div>').join('')+'</details>':'';
+ const vehicleText=s.vehicleDeferred.length?'<p class="notice warning">'+s.vehicleDeferred.length+' alteração(ões) de veículos aguardando encerramento de rota: '+esc(s.vehicleDeferred.join(', '))+'.</p>':'';
  show('Conferir atualização de motoristas','<p><b>'+s.total+' motorista(s) identificados na planilha</b></p>'+
  '<p class="muted">'+s.newCount+' novos · '+s.updatedCount+' atualizados · '+s.removed.length+' a excluir · '+s.held.length+' mantidos por rota ativa · '+s.review+' a conferir.</p>'+
  '<p class="notice">Ajudantes ('+s.helperCount+'), históricos de rotas e registros de folga serão preservados. Os cadastros ausentes serão removidos, exceto quem estiver em rota aberta. Cadastro atual poderá ser restaurado pelo backup anterior à importação.</p>'+
- removedText+heldText+
+ removedText+heldText+duplicateText+nameText+vehicleText+
  (input.omittedNotes?.length?'<details><summary>'+input.omittedNotes.length+' linha(s) ignorada(s) por serem anotações/oficina</summary><div style="max-height:120px;overflow:auto;font-size:.82rem">'+input.omittedNotes.map(x=>'<div>Linha '+esc(x.row)+': '+esc(x.text)+'</div>').join('')+'</div></details>':'')+
  '<button class="menuaction" onclick="exportBackup()">💾 Baixar backup antes de aplicar</button>'+
  '<button class="primary" onclick="applyRosterImport()">Confirmar atualização pela planilha</button>'+
