@@ -51,24 +51,23 @@ test('onda sem número não mostra filtro nem seletor de ordenação',()=>{
  assert.ok(!waves.includes('Ordenar rotas por'), 'não deve ocupar a tela com seletor de ordenação');
 });
 
-test('cabeçalho fixo substitui marca pelos indicadores ao rolar',()=>{
- assert.match(html,/id="compactStats"/);
- assert.match(html,/function updateCompactHeader\(\)/);
- assert.match(html,/window\.addEventListener\('scroll',updateCompactHeader,\{passive:true\}\)/);
- assert.match(html,/header\.classList\.toggle\('op-compact',compact\)/);
- assert.match(html,/renderCompactStats\(\);\}function switchTab/);
- for(const label of ['Livres','Sem driver','Com driver'])assert.ok(html.includes("'"+label+"'"));
- assert.match(css,/header\.op-compact \.brand-wrap\{display:none\}/);
- assert.match(css,/header\.op-compact \.compact-stats/);
- assert.match(css,/header\.op-compact \.sync-pill:after/);
-});
 
-test('cabeçalho tem CSS crítico local e nunca empilha indicadores',()=>{
- const critical=html.match(/<style id="critical-header-layout">([\s\S]*?)<\/style>/);
- assert.ok(critical,'estilos críticos precisam estar embutidos no HTML');
- assert.match(critical[1],/body>header \.compact-stats\{display:none!important\}/);
- assert.match(critical[1],/body>header\.op-compact \.brand-wrap\{display:none!important\}/);
- assert.match(critical[1],/grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
- assert.match(critical[1],/max-height:76px/);
- assert.match(critical[1],/white-space:nowrap/);
+
+
+
+test('o cabeçalho não contém os indicadores empilhados',()=>{
+ assert.ok(!html.includes('id="compactStats"'));
+ assert.ok(!html.includes('function updateCompactHeader()'));
+ assert.ok(!html.includes('critical-header-layout'));
+});
+test('lista original por padrão e grade alternativa compacta ao lado do chat',()=>{
+ assert.ok(html.includes("let operationView='list'"));
+ assert.ok(html.includes("function setOperationView(mode)"));
+ assert.ok(html.includes('class="op-view-switch"'));
+ assert.ok(html.includes('aria-label="Visualizar como lista"'));
+ assert.ok(html.includes('aria-label="Visualizar como grade"'));
+ assert.ok(html.includes('function compactRouteCard(r)'));
+ assert.ok(html.includes('function openCompactRoute(id)'));
+ assert.ok(css.includes('.wave-grid.route-list{display:grid;grid-template-columns:minmax(0,1fr)'));
+ assert.ok(css.includes('.wave-grid.compact-route-grid'));
 });
