@@ -74,7 +74,7 @@
     for(const n of words){
      if(!numberPattern.test(n.text)||n===word||n.text===code)continue;
      const dx=Math.abs(n.x-word.x),dy=Math.abs(n.y-word.y);
-     if(dx>Math.max(165,word.h*13)||dy>Math.max(65,word.h*4.7))continue;
+     if(dx>Math.max(330,word.h*21)||dy>Math.max(65,word.h*4.7))continue;
      if(dx<Math.max(15,word.h*.95)&&dy<Math.max(13,word.h*.8))continue;
      // Favor the same row and explicit labels, but also accept stacked slot/code cells.
      const sameRow=dy<Math.max(8,word.h*.68);
