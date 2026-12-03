@@ -229,3 +229,12 @@ test('PDF de planejamento nunca vira escala genérica que mistura código e dest
  assert.match(v2,/parsed\.reader==='decargo'&&result\.layout==='planejamento'/);
  assert.match(v2,/planPdfAssessment\(planContext\?\.parsed\)/);
 });
+
+test('ondas podem ser salvas mesmo com vaga faltante ou duplicada',()=>{
+ assert.match(v2,/const safeSlot=validSlot&&!slots\.has\(key\)/);
+ assert.match(v2,/target\.wave=Number\(wave\)/);
+ assert.match(v2,/target\.vaga=safeSlot\?slot:''/);
+ assert.match(v2,/vaga não informada/);
+ assert.match(v2,/Você pode importar agora e editar depois/);
+ assert.doesNotMatch(v2,/if\(!target\|\|!\/\^\\d\+\$\/\.test\(r\.wave\).*slots\.has\(key\)/);
+});
