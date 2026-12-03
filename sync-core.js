@@ -81,6 +81,16 @@ function parseDecargoPages(pages,regions){
   const oa=anchors(true),ob=anchors(false),official=oa.length>ob.length||(oa.length===ob.length&&/roteiriza/i.test(plain)),rows=official?oa:ob;
   if(!rows.length){pageCounts.push(0);warnings.push('Página '+(pi+1)+': não foram reconhecidas as colunas de rota.');continue}
   pageCounts.push(rows.length);
+  // A printed PDF can continue the final route of page N on page N+1.
+  // Preserve its remaining city, neighborhood and modal text above the next route.
+  if(pi>0&&result.length&&result[result.length-1].page===pi&&rows.length&&!official){
+   const firstY=rows[0].y;
+   const continuation=items.filter(x=>x.y>firstY+14&&x.y<firstY+33);
+   for(const [field,lo,hi] of [['cityText',.12,.215],['neighborhoodText',.215,.359],['modal',.359,.440]]){
+    const more=clean(continuation.filter(x=>x.x>=lo&&x.x<hi).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join(' '));
+    if(more&&!(field==='modal'&&/^modal$/i.test(more)))result[result.length-1][field]=clean((result[result.length-1][field]||'')+' '+more);
+   }
+  }
   layouts.add(official?'oficial':'planejamento');
   const cb=official?[.215,.284]:[.533,.568],mb=official?[.285,.391]:[.359,.440];
   for(let i=0;i<rows.length;i++){
