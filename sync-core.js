@@ -54,7 +54,7 @@
 }
  function rowsFromTextItems(items){const ordered=items.filter(x=>x.str&&x.transform).sort((a,b)=>b.transform[5]-a.transform[5]||a.transform[4]-b.transform[4]),rows=[];for(const x of ordered){let r=rows.find(r=>Math.abs(r.y-x.transform[5])<2.6);if(!r){r={y:x.transform[5],items:[]};rows.push(r)}r.items.push(x)}return rows.map(r=>{r.items.sort((a,b)=>a.transform[4]-b.transform[4]);let last=null,txt='';for(const x of r.items){if(!String(x.str).trim())continue;txt+=(last&&x.transform[4]-(last.transform[4]+last.width)>12?' | ':last?' ':'')+x.str;last=x}return txt}).filter(x=>x.trim())}
 function parseDecargoPages(pages,regions){
- const known=new Set(regions.map(r=>r.id)),result=[],warnings=[],layouts=new Set();let detectedDate='',expected=0;
+ const known=new Set(regions.map(r=>r.id)),result=[],warnings=[],layouts=new Set();let detectedDate='',expected=0;const pageCounts=[];
  const shifts='CPM|AM1|PM1|SD1|AM|PM|SD';
  const oldRx=new RegExp('^('+shifts+')[_-]([A-Z]{1,4}\\d{1,4}[A-Z]?)$','i'),newRx=new RegExp('^([A-Z]{1,4}\\d{1,4}[A-Z]?)[_-]('+shifts+')$','i');
  const cycle=s=>({AM:'AM1',PM:'PM1',SD:'SD1'}[s.toUpperCase()]||s.toUpperCase());
@@ -79,7 +79,8 @@ function parseDecargoPages(pages,regions){
    return out.sort((a,b)=>b.y-a.y);
   }
   const oa=anchors(true),ob=anchors(false),official=oa.length>ob.length||(oa.length===ob.length&&/roteiriza/i.test(plain)),rows=official?oa:ob;
-  if(!rows.length){warnings.push('Página '+(pi+1)+': não foram reconhecidas as colunas de rota.');continue}
+  if(!rows.length){pageCounts.push(0);warnings.push('Página '+(pi+1)+': não foram reconhecidas as colunas de rota.');continue}
+  pageCounts.push(rows.length);
   layouts.add(official?'oficial':'planejamento');
   const cb=official?[.215,.284]:[.533,.568],mb=official?[.285,.391]:[.359,.440];
   for(let i=0;i<rows.length;i++){
@@ -94,13 +95,18 @@ function parseDecargoPages(pages,regions){
    if(!modal)warnings.push(r.code+': veículo indicado não reconhecido.');
    const cityText=official?'':clean(items.filter(x=>x.x>=.12&&x.x<.215&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')).replace(/[\u0000-\u001f]/g,'');
    const neighborhoodText=official?'':clean(items.filter(x=>x.x>=.215&&x.x<.359&&inBand(x)).sort(sorted).map(x=>x.str).join(' '));
+   // Plate occupies a separate column. Wrapped SDD plates must be joined before matching driver records.
+   const plateRaw=items.filter(x=>x.x>=.699&&x.x<.758&&inBand(x)&&Math.abs(x.y-r.y)<=14).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join('').replace(/\s+/g,'').toUpperCase().replace(/^SDD[-\s]*/,'');
+   const plate=/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plateRaw)?plateRaw:'';
+   if(plateRaw&&plateRaw!=='-'&&plateRaw!=='—'&&!plate)warnings.push(r.code+': placa ilegível ('+plateRaw.slice(0,20)+').');
+   const externalId=clean(items.filter(x=>x.x>=.755&&x.x<.85&&inBand(x)).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join(' ')).match(/\bID\s*(\d+)\b/i)?.[1]||'';
    const driverName=official?'':clean(items.filter(x=>x.x>=.755&&x.x<.85&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')).replace(/\bID\s*\d+\b/gi,'').replace(/^(?:[-—]+|não informado|sem motorista)$/i,'').trim();
-   result.push({...r,regionIds,modal,driverName,cityText,neighborhoodText,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
+   result.push({...r,regionIds,modal,driverName,plate,externalDriverId:externalId,cityText,neighborhoodText,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
   }
   const originalCount=lines.filter(l=>oldRx.test(compact(cell(l,official?.045:.008,official?.114:.065)))).length;if(originalCount>rows.length)warnings.push('Página '+(pi+1)+': '+(originalCount-rows.length)+' rotas sem correspondência.');
  }
  if(expected&&expected!==result.length)warnings.push('O documento informa '+expected+' rotas; foram reconhecidas '+result.length+'.');
- return {rows:result,layout:layouts.size===1?[...layouts][0]:layouts.size?'misto':'',date:detectedDate,warnings};
+ return {rows:result,layout:layouts.size===1?[...layouts][0]:layouts.size?'misto':'',date:detectedDate,warnings,expectedCount:expected||result.length,pageCount:pages.length,pageCounts};
 }
 function scaleRegions(text,regions){
  const key=x=>norm(x).replace(/[‐‑‒–—−]/g,'-').replace(/\s*\(\s*\d+\s*\)/g,'').replace(/\b(?:cluster|regiao|municipio|cidade|bairro|localidade|distrito)\s*:\s*/g,'').replace(/[.!?]+$/g,'').replace(/\s+/g,' ').trim();
