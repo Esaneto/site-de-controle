@@ -58,7 +58,7 @@ function availabilityGroups(day=date){
   const order=priorities[id];
   const rank=name=>{
    const n=norm(name).replace(/\s+/g,' ');
-   const index=order.findIndex(p=>{const tokens=p.split(' ');return tokens.every(t=>n.split(/[^A-Z0-9]+/).includes(t))||(id==='utilitario'&&tokens.includes('SDD')&&/\bSDD\b/.test(n))||(id==='utilitario'&&tokens.includes('TKS')&&/\bTKS\b/.test(n))||(id==='van'&&tokens.includes('VAMOS')&&/\bVAMOS\b/.test(n))||(id==='van'&&tokens.includes('TKS')&&/\bTKS\b/.test(n))||(id==='vuc'&&tokens.includes('LM')&&/\bLM\b/.test(n))||(id==='vuc'&&tokens.includes('PPSDD')&&/\bPPSDD\b/.test(n))||(id==='vuc'&&tokens.includes('HR')&&/\bHR\b/.test(n));});
+   const index=order.findIndex(p=>{const tokens=p.split(' ');return tokens.every(t=>n.split(/[^A-Z0-9]+/).includes(t))||(id==='utilitario'&&tokens.includes('SDD')&&/\bSDD\b/.test(n))||(id==='utilitario'&&tokens.includes('TKS')&&/\bTKS\b/.test(n))||(id==='van'&&tokens.includes('VAMOS')&&/\bVAMOS\b/.test(n))||(id==='van'&&tokens.includes('TKS')&&/\bTKS\b/.test(n))||(id==='vuc'&&tokens.includes('LM')&&/\bLM\b/.test(n))||(id==='vuc'&&tokens.includes('PPSDD')&&(/\bPPSDD\b/.test(n)||/\bPP\s+SDD\b/.test(n)))||(id==='vuc'&&tokens.includes('HR')&&/\bHR\b/.test(n));});
    return index<0?999:index;
   };
   const specifics=[...byName.values()].sort((a,b)=>rank(a.name)-rank(b.name)||a.name.localeCompare(b.name,'pt-BR',{numeric:true}));
