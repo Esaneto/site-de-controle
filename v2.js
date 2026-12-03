@@ -137,7 +137,7 @@ async function readPlanPDF(f){
    const page=await pdf.getPage(p),content=await page.getTextContent(),vp=page.getViewport({scale:1});
    pages.push({width:vp.width,height:vp.height,items:content.items});page.cleanup();
   }
-  parsed=SyncCore.parseDecargoPages(pages,db.regions);if(!parsed.rows.length){const scale=SyncCore.parseScalePages(pages,db.regions);if(scale.rows.length)parsed=scale}
+  parsed=SyncCore.parseDecargoPages(pages,db.regions);const scale=SyncCore.parseScalePages(pages,db.regions);const quality=p=>({rows:p?.rows?.length||0,names:(p?.rows||[]).filter(r=>r.driverName).length});const fixed=quality(parsed),semantic=quality(scale);if(semantic.rows&&(semantic.rows>fixed.rows||(semantic.rows===fixed.rows&&semantic.names>fixed.names)))parsed=scale;
  }catch(e){localError=e.message||'Leitura local indisponível.'}finally{if(pdf)await pdf.destroy().catch(()=>{})}
  if(planContext!==ctx)return;
  const incomplete=p=>!p||!p.rows?.length||p.warnings?.length||p.rows.some(r=>!r.regionIds?.length||(!r.modal&&!r.driverName));
