@@ -62,3 +62,13 @@ test('cabeçalho fixo substitui marca pelos indicadores ao rolar',()=>{
  assert.match(css,/header\.op-compact \.compact-stats/);
  assert.match(css,/header\.op-compact \.sync-pill:after/);
 });
+
+test('cabeçalho tem CSS crítico local e nunca empilha indicadores',()=>{
+ const critical=html.match(/<style id="critical-header-layout">([\s\S]*?)<\/style>/);
+ assert.ok(critical,'estilos críticos precisam estar embutidos no HTML');
+ assert.match(critical[1],/body>header \.compact-stats\{display:none!important\}/);
+ assert.match(critical[1],/body>header\.op-compact \.brand-wrap\{display:none!important\}/);
+ assert.match(critical[1],/grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+ assert.match(critical[1],/max-height:76px/);
+ assert.match(critical[1],/white-space:nowrap/);
+});
