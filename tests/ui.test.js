@@ -102,6 +102,7 @@ test('disponibilidade: considera todos os ciclos do dia, conclusão, folga, plac
   routePlate:r=>String(r.plate||'').replace(/[^a-z0-9]/gi,'').toLowerCase(),
   norm:s=>String(s||'').toLowerCase(),
   mod:id=>id==='v'?'Van Sprinter':'Utilitário',
+  availabilityModalGroup:d=>d.modal==='v'?'van':'utilitario',
   shortDate:()=> '03/12/2026',
   esc:s=>s,show:()=>{},window:{}
  };
