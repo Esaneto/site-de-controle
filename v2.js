@@ -165,7 +165,14 @@ async function readPlanPDF(f){
    const page=await pdf.getPage(p),content=await page.getTextContent(),vp=page.getViewport({scale:1});
    pages.push({width:vp.width,height:vp.height,items:content.items});page.cleanup();
   }
-  parsed=SyncCore.parseDecargoPages(pages,db.regions);const scale=SyncCore.parseScalePages(pages,db.regions);const quality=p=>({rows:p?.rows?.length||0,names:(p?.rows||[]).filter(r=>r.driverName).length});const fixed=quality(parsed),semantic=quality(scale);if(semantic.rows&&(semantic.rows>fixed.rows||(semantic.rows===fixed.rows&&semantic.names>fixed.names)))parsed=scale;
+  // The DECARGO planning layout has dedicated original/new route columns.
+  // Never replace it with the generic "escala" parser: that parser can mistake
+  // F2_PM1 for a city and PM1_G1 for the final route, even with 36 rows.
+  const fixed=SyncCore.parseDecargoPages(pages,db.regions);
+  const scale=SyncCore.parseScalePages(pages,db.regions);
+  const recognizedPlanning=fixed.rows?.length&&['planejamento','oficial','misto'].includes(fixed.layout);
+  parsed=recognizedPlanning?fixed:scale.rows?.length?scale:fixed;
+  if(recognizedPlanning)parsed.reader='decargo';
  }catch(e){localError=e.message||'Leitura local indisponível.'}finally{if(pdf)await pdf.destroy().catch(()=>{})}
  if(planContext!==ctx)return;
  const incomplete=p=>!p||!p.rows?.length||!planPdfAssessment(p).complete||p.warnings?.length||p.rows.some(r=>!r.regionIds?.length||(!r.modal&&!r.driverName)||(!r.plate&&!r.driverName));
@@ -175,7 +182,7 @@ async function readPlanPDF(f){
    show('Lendo planejamento','<p>Conferindo a tabela com o leitor alternativo da DECARGO…</p>');
    const response=await fetch('/api/parse-plan',{method:'POST',headers:{'Content-Type':'application/pdf',Authorization:'Bearer '+syncConfig.key},body:f,cache:'no-store',signal:AbortSignal.timeout(45000)});
    let result=await response.json();if(!response.ok)throw Error(result.error||'Leitura alternativa indisponível.');
-   if(result.pages?.length&&!result.rows?.length)result=SyncCore.parseScalePages(result.pages,db.regions);if(result.rows?.length){const score=p=>(planPdfAssessment(p).complete?10000:0)+(p.rows?.length||0)*10+(p.rows||[]).filter(x=>x.plate).length*4+(p.rows||[]).filter(x=>x.driverName).length*5+(p.rows||[]).filter(x=>x.wave||x.vaga||x.neighborhoodText).length*2-(p.warnings?.length||0);if(!parsed?.rows?.length||score(result)>score(parsed))parsed=result;}
+   if(result.pages?.length&&!result.rows?.length)result=SyncCore.parseScalePages(result.pages,db.regions);if(result.rows?.length){const score=p=>(planPdfAssessment(p).complete?10000:0)+(p.rows?.length||0)*10+(p.rows||[]).filter(x=>x.plate).length*4+(p.rows||[]).filter(x=>x.driverName).length*5+(p.rows||[]).filter(x=>x.wave||x.vaga||x.neighborhoodText).length*2-(p.warnings?.length||0);if(!parsed?.rows?.length||parsed.reader==='decargo'&&result.layout==='planejamento'&&score(result)>score(parsed)||parsed.reader!=='decargo'&&score(result)>score(parsed))parsed=result;}
   }catch(e){localError=e.message||localError}
  }
  if(planContext!==ctx)return;
