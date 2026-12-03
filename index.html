@@ -67,7 +67,7 @@ function showAvailability(){
  const groups=availabilityGroups(),total=groups.reduce((sum,g)=>sum+g.total,0);
  const body='<p class="muted">Disponíveis em '+esc(shortDate(date))+' · '+total+' motorista(s). Considera todos os ciclos do dia, folgas e bloqueios.</p>'+
  groups.map(g=>'<section class="availability-group"><h3>'+g.title+' <small>('+g.total+' disponíveis)</small></h3>'+
- (g.specifics.length?g.specifics.map(s=>'<div style="padding:7px 0;border-bottom:1px solid var(--line)"><strong>'+esc(s.name)+'</strong> <small class="muted">('+s.drivers.length+')</small><div style="font-size:.88rem;color:var(--muted);line-height:1.5;margin-top:2px">'+esc(s.drivers.map(d=>d.nick||d.name).join(' · '))+'</div></div>').join(''):'<p class="muted">Nenhum disponível</p>')+'</section>').join('');
+ (g.specifics.length?g.specifics.map(s=>'<div style="padding:7px 0;border-bottom:1px solid var(--line)"><strong>'+esc(s.name)+'</strong> <small class="muted">('+s.drivers.length+')</small><div style="font-size:.88rem;color:var(--muted);line-height:1.55;margin-top:3px">'+s.drivers.map(d=>'<div>'+esc(d.nick||d.name)+'</div>').join('')+'</div></div>').join(''):'<p class="muted">Nenhum disponível</p>')+'</section>').join('');
  show('Disponibilidade de motoristas',body+'<button class="primary" onclick="copyText(availabilityText())">📋 Copiar disponibilidade</button>'+
  (window.Android?.shareText?'<button class="menuaction" onclick="Android.shareText(availabilityText())">Compartilhar no grupo</button>':''));
 }
