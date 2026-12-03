@@ -276,61 +276,91 @@ function storePrevious(old){try{let t=JSON.stringify(old);if(window.Android?.sav
 
 let pendingRoster=null;
 function rosterNameKey(value){return norm(String(value||'').replace(/\*/g,'')).replace(/[^a-z0-9]+/g,' ').trim()}
+function rosterNameWords(value){return rosterNameKey(value).split(' ').filter(x=>x&&!['de','do','da','dos','das','e'].includes(x))}
+function rosterNamesCompatible(a,b){
+ const first=rosterNameWords(a),second=rosterNameWords(b);
+ if(!first.length||!second.length)return false;
+ if(first.join(' ')===second.join(' '))return true;
+ if(first.length<2||second.length<2||first[0]!==second[0]||first.at(-1)!==second.at(-1))return false;
+ const shorter=first.length<second.length?first:second,longer=first.length<second.length?second:first;
+ // Names can omit intermediate surnames: "Valdeir dos Santos" = "Valdeir Moreira dos Santos".
+ let pos=0;for(const word of longer)if(word===shorter[pos])pos++;
+ return pos===shorter.length;
+}
+function rosterCompleteName(sourceName,existingName){
+ const a=String(sourceName||'').trim(),b=String(existingName||'').trim();
+ if(!b||!rosterNamesCompatible(a,b))return a;
+ const aw=rosterNameWords(a).length,bw=rosterNameWords(b).length;
+ if(bw>aw)return b;
+ if(aw>bw)return a;
+ const al=rosterNameKey(a).split(' ').length,bl=rosterNameKey(b).split(' ').length;
+ return bl>al?b:a;
+}
 function planRosterImport(fileData){
  if(!fileData||fileData.format!=='DECARGO_ROSTER'||fileData.version!==1||!Array.isArray(fileData.drivers)||fileData.drivers.length<30||fileData.drivers.length>500)throw Error('Lista de motoristas inválida ou incompleta.');
  const source=fileData.drivers;
- const duplicate=new Set();
+ const duplicate=new Set(),platesInSheet=new Map();
  for(const entry of source){
   if(!entry||!String(entry.name||'').trim()||!String(entry.modal||'').trim())throw Error('Registro sem nome ou modal.');
-  const k=rosterNameKey(entry.name)+'|'+plateKey(entry.plate);
-  if(duplicate.has(k))throw Error('Motorista/placa duplicados na planilha: '+entry.name);
-  duplicate.add(k);
+  const key=rosterNameKey(entry.name)+'|'+plateKey(entry.plate);
+  if(duplicate.has(key))throw Error('Cadastro exatamente repetido na planilha: '+entry.name+' — '+entry.plate);
+  duplicate.add(key);
+  const p=plateKey(entry.plate);
+  if(p){if(!platesInSheet.has(p))platesInSheet.set(p,[]);platesInSheet.get(p).push(entry)}
  }
  const next=clone(db),existing=[...next.drivers],claimed=new Set(),kept=new Set();
  const nameCounts=new Map();for(const e of source){const k=rosterNameKey(e.name);nameCounts.set(k,(nameCounts.get(k)||0)+1)}
- const summary={newCount:0,updatedCount:0,removed:[],held:[],kept:0,total:source.length,helperCount:next.helpers.length,review:source.filter(x=>x.review).length};
+ const duplicatePlates=[...platesInSheet.entries()].filter(([p,people])=>people.length>1).map(([p,people])=>({plate:String(people[0].plate).trim().toUpperCase(),names:people.map(x=>x.name)}));
+ const summary={newCount:0,updatedCount:0,removed:[],held:[],vehicleDeferred:[],nameExpanded:[],duplicatePlates,kept:0,total:source.length,helperCount:next.helpers.length,review:source.filter(x=>x.review).length};
+ const phoneOf=x=>String(x||'').replace(/\D/g,'');
+ const identitySupport=(d,e)=>!!(plateKey(e.plate)&&plateKey(d.plate)===plateKey(e.plate)||phoneOf(e.phone)&&phoneOf(d.phone)===phoneOf(e.phone));
  const match=(entry)=>{
-  const key=rosterNameKey(entry.name),p=plateKey(entry.plate),phone=String(entry.phone||'').replace(/\D/g,'');
-  const available=existing.filter(d=>!claimed.has(d.id));
-  const sameName=available.filter(d=>rosterNameKey(d.name)===key||rosterNameKey(d.nick)===key);
-  if(sameName.length===1&&nameCounts.get(key)===1)return sameName[0];
-  if(sameName.length){
-   const byPlate=sameName.find(d=>plateKey(d.plate)===p&&p);
-   if(byPlate)return byPlate;
-   const byPhone=sameName.find(d=>phone&&String(d.phone||'').replace(/\D/g,'')===phone);
-   if(byPhone)return byPhone;
+  const key=rosterNameKey(entry.name),available=existing.filter(d=>!claimed.has(d.id));
+  const exact=available.filter(d=>rosterNameKey(d.name)===key);
+  if(exact.length===1&&nameCounts.get(key)===1)return exact[0];
+  if(exact.length){
+   const linked=exact.filter(d=>identitySupport(d,entry));
+   if(linked.length===1)return linked[0];
+   // If this roster contains the same name on two separate vehicles, do not guess.
+   if(exact.length===1&&nameCounts.get(key)===1)return exact[0];
   }
-  // Keep history and helper links on spelling changes, without confusing a different person using the same plate.
-  const first=key.split(' ')[0];
-  const phoneMatches=available.filter(d=>phone&&String(d.phone||'').replace(/\D/g,'')===phone&&rosterNameKey(d.name).split(' ')[0]===first);
-  if(phoneMatches.length===1)return phoneMatches[0];
-  const plateMatches=available.filter(d=>p&&plateKey(d.plate)===p&&rosterNameKey(d.name).split(' ')[0]===first);
-  if(plateMatches.length===1)return plateMatches[0];
+  const compatible=available.filter(d=>rosterNamesCompatible(d.name,entry.name));
+  if(compatible.length===1&&nameCounts.get(key)===1)return compatible[0];
+  const withEvidence=compatible.filter(d=>identitySupport(d,entry));
+  if(withEvidence.length===1)return withEvidence[0];
+  // Only accept different spellings with reliable non-plate-only corroboration.
+  const first=rosterNameWords(entry.name)[0];
+  const close=available.filter(d=>rosterNameWords(d.name)[0]===first&&phoneOf(entry.phone)&&phoneOf(d.phone)===phoneOf(entry.phone)&&rosterNameWords(d.name).some(w=>rosterNameWords(entry.name).includes(w)&&w!==first));
+  if(close.length===1)return close[0];
   return null;
  };
- const getModalId=(value)=>{
+ const getModalId=value=>{
   const name=String(value).trim(),found=next.modals.find(m=>rosterNameKey(m.name)===rosterNameKey(name));
   if(found)return found.id;
   const id=uid();next.modals.push({id,name});return id;
  };
  for(const item of source){
-  const name=String(item.name).trim(),p=String(item.plate||'').trim().toUpperCase();
+  const sheetName=String(item.name).trim(),p=String(item.plate||'').trim().toUpperCase();
   const old=match(item),modal=getModalId(item.modal);
   const open=old&&next.routes.some(r=>r.driverId===old.id&&!terminal(r.status));
   if(old){
    claimed.add(old.id);kept.add(old.id);
-   // Never reassign a vehicle or modal during a route in progress.
-   const fields={name,phone:String(item.phone||'').trim()||old.phone||'',
-     regions:String(item.regions||'').trim()||old.regions||'',
-     cycle:String(item.cycle||'').trim()||old.cycle||'',
-     rosterNotes:String(item.notes||'').trim(),
-     review:!!item.review||!!old.review,
-     blocked:open?!!old.blocked:!!item.blocked||!!old.blocked,updatedAt:now()};
-   if(!open){fields.plate=p||old.plate||'';fields.modal=modal}
+   const name=rosterCompleteName(sheetName,old.name);
+   if(rosterNameKey(name)!==rosterNameKey(sheetName))summary.nameExpanded.push({planilha:sheetName,cadastro:name});
+   // The sheet is authoritative for vehicle data; an in-progress route is never changed underneath drivers.
+   const fields={name,phone:String(item.phone||'').trim(),
+    regions:String(item.regions||'').trim(),
+    cycle:String(item.cycle||'').trim(),
+    rosterNotes:String(item.notes||'').trim(),
+    review:!!item.review||!!old.review,active:true,updatedAt:now()};
+   if(!open){fields.plate=p;fields.modal=modal;fields.blocked=!!item.blocked}
+   else{
+    if(plateKey(old.plate)!==plateKey(p)||old.modal!==modal||!!old.blocked!==!!item.blocked)summary.vehicleDeferred.push(name);
+   }
    Object.assign(old,fields);
    summary.updatedCount++;
   }else{
-   const id=uid();next.drivers.push({id,name,nick:'',modal,plate:p,phone:String(item.phone||'').trim(),
+   const id=uid();next.drivers.push({id,name:sheetName,nick:'',modal,plate:p,phone:String(item.phone||'').trim(),
     regions:String(item.regions||'').trim(),notes:String(item.notes||'').trim(),cycle:String(item.cycle||'').trim(),
     active:true,blocked:!!item.blocked,review:!!item.review,updatedAt:now()});
    kept.add(id);summary.newCount++;
@@ -348,7 +378,7 @@ function planRosterImport(fileData){
   summary.removed.push(old.name);
  }
  next.drivers=next.drivers.filter(d=>kept.has(d.id));
- // Helpers, their driver IDs and payment/copy records remain byte-for-byte unchanged.
+ // Never modify helpers, payments, copies or their original links.
  if(JSON.stringify(db.helpers)!==JSON.stringify(next.helpers))throw Error('Ajudantes não podem ser alterados.');
  if(typeof SyncCore!=='undefined')SyncCore.validate(next);else validate(next);
  summary.kept=next.drivers.length;
