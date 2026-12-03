@@ -92,8 +92,10 @@ function parseDecargoPages(pages,regions){
    const modal=clean(items.filter(x=>x.x>=mb[0]&&x.x<mb[1]&&inBand(x)&&Math.abs(x.y-r.y)<=13&&!/^(?:modal|ve[ií]culo)$/i.test(x.str)).sort(sorted).map(x=>x.str).join(' '));
    if(!regionIds.length||numbers.some(n=>!known.has('g'+n)))warnings.push(r.code+': cluster não reconhecido.');
    if(!modal)warnings.push(r.code+': veículo indicado não reconhecido.');
+   const cityText=official?'':clean(items.filter(x=>x.x>=.12&&x.x<.215&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')).replace(/[\u0000-\u001f]/g,'');
+   const neighborhoodText=official?'':clean(items.filter(x=>x.x>=.215&&x.x<.359&&inBand(x)).sort(sorted).map(x=>x.str).join(' '));
    const driverName=official?'':clean(items.filter(x=>x.x>=.755&&x.x<.85&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')).replace(/\bID\s*\d+\b/gi,'').replace(/^(?:[-—]+|não informado|sem motorista)$/i,'').trim();
-   result.push({...r,regionIds,modal,driverName,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
+   result.push({...r,regionIds,modal,driverName,cityText,neighborhoodText,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
   }
   const originalCount=lines.filter(l=>oldRx.test(compact(cell(l,official?.045:.008,official?.114:.065)))).length;if(originalCount>rows.length)warnings.push('Página '+(pi+1)+': '+(originalCount-rows.length)+' rotas sem correspondência.');
  }
