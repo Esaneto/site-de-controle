@@ -1,12 +1,14 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const html=fs.readFileSync('index.html','utf8');
+const v2=fs.readFileSync('v2.js','utf8');
 const css=fs.readFileSync('ui-refresh.css','utf8');
 test('scripts internos do site são sintaticamente válidos',()=>{
  const matches=[...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)];
  const scripts=matches.map(m=>m[1]).filter(s=>s.includes('function render(){')||s.includes('const KEY='));
  assert.ok(scripts.length,'script principal não encontrado');
  for(const code of scripts)assert.doesNotThrow(()=>new vm.Script(code,{filename:'index.html'}));
+ assert.doesNotThrow(()=>new vm.Script(v2,{filename:'v2.js'}));
 });
 test('estilos são incluídos depois do CSS antigo e na compilação PWA',()=>{
  assert.match(html,/<\/style><link rel="stylesheet" href="ui-refresh\.css">/);
@@ -18,7 +20,7 @@ test('navegação, layout, ondas e operações preservam ações essenciais',()=
  for(const name of ['function switchTab(', 'function renderOp(', 'function renderOperationWaves(',
   'function renderDrivers(', 'function renderHistory(', 'function renderSettings(', 'function uiIcon(', 
   'function moveOperationDate(', 'function routeCard(', 'function confirmPlan('])
-  assert.ok(html.includes(name),name+' ausente');
+  assert.ok((html+'\n'+v2).includes(name),name+' ausente');
  for(const name of ['importPlan()', 'openWaveImage()', 'createVacancy(false)', 'shareScale()',
   'operationWaveFilters()', 'batchToolbar()', 'quickResults(quickQuery)'])
   assert.ok(html.includes(name),name+' ausente');
