@@ -30,24 +30,45 @@ function availableForOperation(day=date){
  return db.drivers.filter(d=>d.active&&!d.blocked&&!isOff(d.id,day)&&!busy.has(d.id)&&(!plateKey(d.plate)||!plates.has(plateKey(d.plate))))
   .sort((a,b)=>(a.nick||a.name).localeCompare(b.nick||b.name,'pt-BR'));
 }
+function availabilityGroups(day=date){
+ const priorities={
+  utilitario:['UTILITARIO SDD','UTILITARIO TKS'],
+  van:['VAN TKS','VAN VAMOS'],
+  vuc:['VUC LM','VUC PPSDD','HR SDD']
+ };
+ const titles={utilitario:'🚗 UTILITÁRIOS',van:'🚐 VANS',vuc:'🚚 VUC'};
+ const people=availableForOperation(day);
+ return ['utilitario','van','vuc'].map(id=>{
+  const drivers=people.filter(d=>availabilityModalGroup(d)===id);
+  const byName=new Map();
+  for(const d of drivers){
+   const name=(mod(d.modal)||d.modalName||'Modal não informado').trim();
+   const key=norm(name);
+   if(!byName.has(key))byName.set(key,{name,drivers:[]});
+   byName.get(key).drivers.push(d);
+  }
+  const order=priorities[id];
+  const rank=name=>{
+   const n=norm(name).replace(/\s+/g,' ');
+   const index=order.findIndex(p=>n.includes(p)||n.replace(/^VUC /,'').includes(p));
+   return index<0?999:index;
+  };
+  const specifics=[...byName.values()].sort((a,b)=>rank(a.name)-rank(b.name)||a.name.localeCompare(b.name,'pt-BR',{numeric:true}));
+  return {id,title:titles[id],total:drivers.length,specifics};
+ });
+}
 function availabilityText(day=date){
- const groups=[['vuc','🚚 VUC'],['van','🚐 VAN'],['utilitario','🚗 UTILITÁRIOS']];
- const available=availableForOperation(day);
- return '📋 MOTORISTAS DISPONÍVEIS — '+shortDate(day)+'\n'+available.length+' motorista(s) disponível(is)\n\n'+
- groups.map(([id,title])=>{
-  const people=available.filter(d=>availabilityModalGroup(d)===id);
-  return title+' ('+people.length+')\n'+(people.length?people.map(d=>'• '+(d.nick||d.name)+' — '+(mod(d.modal)||d.modalName||'Modal não informado')).join('\n'):'Nenhum disponível');
- }).join('\n\n');
+ const groups=availabilityGroups(day),total=groups.reduce((sum,g)=>sum+g.total,0);
+ return '📋 MOTORISTAS DISPONÍVEIS — '+shortDate(day)+'\nTOTAL: '+total+'\n\n'+
+ groups.map(g=>g.title+' — '+g.total+' disponíveis\n'+
+ (g.specifics.length?g.specifics.map(s=>'\n'+s.name.toUpperCase()+' ('+s.drivers.length+')\n'+s.drivers.map(d=>'• '+(d.nick||d.name)).join('\n')).join('\n'):'Nenhum disponível')).join('\n\n');
 }
 function showAvailability(){
- const groups=[['vuc','🚚','VUC'],['van','🚐','Van'],['utilitario','🚗','Utilitários']];
- const available=availableForOperation();
- const body='<p class="muted">Disponíveis em '+esc(shortDate(date))+' · '+available.length+' motorista(s). Considera todos os ciclos do dia; uma rota aberta mantém o motorista indisponível.</p>'+
- groups.map(([id,emoji,label])=>{
-  const drivers=available.filter(d=>availabilityModalGroup(d)===id);
-  return '<section class="availability-group"><h3>'+emoji+' '+label+' <small>('+drivers.length+')</small></h3>'+
-  (drivers.length?drivers.map(d=>'<div class="availability-person"><strong>'+esc(d.nick||d.name)+'</strong><small>'+esc(mod(d.modal)||d.modalName||'Modal não informado')+'</small></div>').join(''):'<p class="muted">Nenhum disponível</p>')+'</section>';
- }).join('');
+ const groups=availabilityGroups(),total=groups.reduce((sum,g)=>sum+g.total,0);
+ const body='<p class="muted">Disponíveis em '+esc(shortDate(date))+' · '+total+' motorista(s). Considera todos os ciclos do dia, folgas e bloqueios.</p>'+
+ groups.map(g=>'<section class="availability-group"><h3>'+g.title+' <small>('+g.total+' disponíveis)</small></h3>'+
+ (g.specifics.length?g.specifics.map(s=>'<div style="margin:12px 0 6px"><strong>'+esc(s.name)+'</strong> <small class="muted">('+s.drivers.length+')</small></div>'+
+ s.drivers.map(d=>'<div class="availability-person"><strong>'+esc(d.nick||d.name)+'</strong></div>').join('')).join(''):'<p class="muted">Nenhum disponível</p>')+'</section>').join('');
  show('Disponibilidade de motoristas',body+'<button class="primary" onclick="copyText(availabilityText())">📋 Copiar disponibilidade</button>'+
  (window.Android?.shareText?'<button class="menuaction" onclick="Android.shareText(availabilityText())">Compartilhar no grupo</button>':''));
 }
