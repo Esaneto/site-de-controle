@@ -32,15 +32,37 @@
  }
  function waveHeaders(rows){
   const found=[];
-  for(const r of rows){const m=r.text.match(wavePattern);if(m){
-    const words=r.items;const wi=words.findIndex(w=>/^(?:ONDA|WAVE)$/i.test(w.text));
-    const el=words[Math.max(0,wi)]||words[0];found.push({wave:String(Number(m[1]||m[2])),x:el.x,y:r.y,width:Math.max(el.width,70),kind:'title'});
-   }}
+  for(const row of rows){
+   const cells=row.items;
+   // A heading can appear in any column; one row may contain several ONDA headings.
+   if(cells.some(w=>/^(?:ROTA|VAGA|DOCA|BOX)$/.test(w.text)))continue;
+   for(let i=0;i<cells.length;i++){
+    const w=cells[i],m=w.text.match(/^(?:ONDA|WAVE)(\d{1,2})$/);
+    let number=m?.[1]||'';
+    if(!number&&/^(?:ONDA|WAVE)$/.test(w.text)){
+     const near=cells.slice(i+1,i+4).find(n=>/^[1-9]\d?$/.test(n.text)&&n.x-w.x<Math.max(140,w.h*11));
+     if(near)number=near.text;
+    }
+    if(number)found.push({wave:String(Number(number)),x:w.x,y:row.y,width:Math.max(w.width,70),kind:'title'});
+   }
+   if(!found.some(h=>Math.abs(h.y-row.y)<2)){
+    const m=row.text.match(wavePattern);
+    if(m){const w=cells.find(x=>/ONDA|WAVE/.test(x.text))||cells[0];found.push({wave:String(Number(m[1]||m[2])),x:w.x,y:row.y,width:Math.max(w.width,70),kind:'title'})}
+   }
+  }
   return found;
  }
+
  function detect(wordsInput,knownInput,options={}){
   const known=new Set((knownInput||[]).map(x=>compact(typeof x==='string'?x:x.code)).filter(Boolean));
   const words=(wordsInput||[]).map(normWord).filter(Boolean),rows=rowsOf(words),headers=waveHeaders(rows),warnings=[],candidates=[];
+  const tableHeaders=rows.filter(r=>r.items.some(w=>/^(?:ROTA|CODIGO|COD|VAGA|DOCA|BOX|ONDA)$/.test(w.text))).map(r=>({
+   y:r.y,
+   cols:r.items.filter(w=>/^(?:ROTA|CODIGO|COD|VAGA|DOCA|BOX|ONDA)$/.test(w.text)).map(w=>({name:w.text,x:w.x}))
+  }));
+  function matchingHeader(code){
+   return tableHeaders.filter(h=>h.y<code.y&&code.y-h.y<Math.max(180,code.h*14)&&h.cols.some(c=>/^(ROTA|CODIGO|COD)$/.test(c.name)&&Math.abs(c.x-code.x)<Math.max(100,code.h*7))).sort((a,b)=>b.y-a.y)[0]||null;
+  }
   const maxWidth=Number(options.width)||Math.max(1,...words.map(w=>w.x+w.width/2));
   function inferWave(code){
    const above=headers.filter(h=>h.y<code.y&&code.y-h.y<maxWidth*2);
@@ -53,7 +75,13 @@
    return best.wave;
   }
   function assignWave(row,code){
-   const direct=row.text.match(wavePattern);return direct?String(Number(direct[1]||direct[2])):inferWave(code);
+   const direct=row.text.match(wavePattern);if(direct)return String(Number(direct[1]||direct[2]));
+   const header=matchingHeader(code),waveCol=header?.cols.find(c=>c.name==='ONDA');
+   if(waveCol){
+    const nearest=row.items.filter(n=>/^[1-9]\d?$/.test(n.text)).sort((a,b)=>Math.abs(a.x-waveCol.x)-Math.abs(b.x-waveCol.x))[0];
+    if(nearest&&Math.abs(nearest.x-waveCol.x)<Math.max(75,code.h*4))return String(Number(nearest.text));
+   }
+   return inferWave(code);
   }
   const used=new Set();
   for(const row of rows){
@@ -70,9 +98,15 @@
     const rWave=assignWave(row,word);
     const choices=[];
     if(directSlot)choices.push({slot:directSlot[1],score:120,kind:'labeled'});
+    const header=matchingHeader(word),slotCol=header?.cols.find(c=>/^(VAGA|DOCA|BOX)$/.test(c.name));
+    if(slotCol){
+     const n=row.items.filter(n=>numberPattern.test(n.text)).sort((a,b)=>Math.abs(a.x-slotCol.x)-Math.abs(b.x-slotCol.x))[0];
+     if(n&&Math.abs(n.x-slotCol.x)<Math.max(75,word.h*5))choices.push({slot:n.text,score:135,kind:'header'});
+    }
     // Search numbers on both sides of a route and directly above or below.
     for(const n of words){
      if(!numberPattern.test(n.text)||n===word||n.text===code)continue;
+     if(headers.some(h=>Math.abs(h.y-n.y)<Math.max(6,n.h*.5)&&Math.abs(h.x-n.x)<150))continue;
      const dx=Math.abs(n.x-word.x),dy=Math.abs(n.y-word.y);
      if(dx>Math.max(330,word.h*21)||dy>Math.max(65,word.h*4.7))continue;
      if(dx<Math.max(15,word.h*.95)&&dy<Math.max(13,word.h*.8))continue;
@@ -86,7 +120,7 @@
     }
     choices.sort((a,b)=>b.score-a.score);
     let slot=choices[0]?.slot||'',ambiguous=false;
-    if(choices[1]&&choices[0].slot!==choices[1].slot&&choices[0].score-choices[1].score<8&&choices[0].kind!=='labeled'){slot='';ambiguous=true}
+    if(choices[1]&&choices[0].slot!==choices[1].slot&&choices[0].score-choices[1].score<8&&!['labeled','header'].includes(choices[0].kind)){slot='';ambiguous=true}
     if(!slot)warnings.push('Rota '+code+': vaga '+(ambiguous?'ambígua':'não reconhecida'));
     if(!rWave)warnings.push('Rota '+code+': onda não reconhecida');
     candidates.push({code,wave:rWave,slot:slot.replace(/^0+(?=\d)/,''),score:(slot?55:0)+(rWave?25:0)+Math.max(0,Math.min(20,word.confidence/5)),x:word.x,y:word.y});
