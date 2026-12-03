@@ -145,3 +145,39 @@ test('excluir motorista com histórico mantém rotas, ajudantes e folgas, mas pr
  const b=make();b.db.routes[0].status='out';assert.throws(()=>vm.runInContext("deleteDriver('d1')",b.ctx),/rota em andamento/);
  assert.equal(b.db.drivers.length,1);
 });
+
+test('importação autoritativa da planilha conserva ajudantes e histórico e retém rotas ativas',()=>{
+ const start=html.indexOf('let pendingRoster=null;'),end=html.indexOf('function previewRosterImport(',start);
+ assert.ok(start>=0&&end>start,'reconciliador não encontrado');
+ let counter=0;const source=[
+  {name:'Motorista Mantido',modal:'UTILITARIO TKS 2025',plate:'AAA1234'},
+  ...Array.from({length:29},(_,i)=>({name:'Novo '+i,modal:'VAN TKS 2026',plate:'ZZ'+String(i).padStart(5,'0')}))
+ ];
+ const db={drivers:[
+  {id:'keep',name:'Motorista Mantido',modal:'m1',plate:'AAA1234',active:true},
+  {id:'gone',name:'Motorista Antigo',modal:'m1',plate:'BBB1234',active:true},
+  {id:'busy',name:'Motorista em Rota',modal:'m1',plate:'CCC1234',active:true}
+ ],modals:[{id:'m1',name:'UTILITARIO TKS 2025'}],
+ routes:[{id:'r1',driverId:'gone',status:'done',driverName:'',events:[]},{id:'r2',driverId:'busy',status:'out',driverName:'',events:[]}],
+ folgas:[{id:'f1',driverId:'gone',date:'2026-12-02'}],
+ helpers:[{id:'h1',name:'Ajudante Protegido',driver:'gone',paidDates:{'2026-12-02':1}}],
+ shifts:[],statuses:[],regions:[],backupLog:[],settings:{},schema:1};
+ const ctx={db,
+  clone:x=>JSON.parse(JSON.stringify(x)),uid:()=>String(++counter),now:()=>new Date().toISOString(),
+  norm:x=>String(x??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim(),
+  plateKey:x=>String(x||'').replace(/[^a-z0-9]/gi,'').toLowerCase(),
+  terminal:s=>['done','rts','cancelled'].includes(s),
+  SyncCore:{validate:()=>true}};
+ vm.createContext(ctx);vm.runInContext(html.slice(start,end),ctx);
+ const r=vm.runInContext('planRosterImport({format:"DECARGO_ROSTER",version:1,drivers:'+JSON.stringify(source)+'})',ctx);
+ assert.equal(r.summary.total,30);
+ assert.deepEqual(Array.from(r.summary.removed),['Motorista Antigo']);
+ assert.deepEqual(Array.from(r.summary.held),['Motorista em Rota']);
+ assert.equal(r.next.drivers.length,31);
+ assert.equal(r.next.routes[0].driverName,'Motorista Antigo');
+ assert.equal(r.next.folgas[0].driverName,'Motorista Antigo');
+ assert.equal(r.next.helpers[0].driver,'gone');
+ assert.equal(r.next.helpers[0].paidDates['2026-12-02'],1);
+ assert.equal(r.next.drivers.some(x=>x.id==='gone'),false);
+ assert.equal(r.next.drivers.some(x=>x.id==='busy'),true);
+});
