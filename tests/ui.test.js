@@ -181,3 +181,43 @@ test('importação autoritativa da planilha conserva ajudantes e histórico e re
  assert.equal(r.next.drivers.some(x=>x.id==='gone'),false);
  assert.equal(r.next.drivers.some(x=>x.id==='busy'),true);
 });
+
+test('planilha define placa/modal mesmo duplicados e preserva nome mais completo',()=>{
+ const a=html.indexOf('let pendingRoster=null;'),b=html.indexOf('function previewRosterImport(',a);
+ assert.ok(a>=0&&b>a);
+ const source=[
+  {name:'Valdeir dos Santos',modal:'UTILITARIO TKS 2025',plate:'ABC1D23',blocked:false},
+  {name:'Luiz Fellipe Nunes',modal:'VAN TKS 2026',plate:'BCE2F22'},
+  {name:'Danilo Ribeiro da Silva',modal:'VAN AGREGADO',plate:'LQL4A29'},
+  {name:'Heriklys Eduardo Pereira da Silva',modal:'VAN AGREGADO',plate:'LQL4A29'},
+  ...Array.from({length:26},(_,i)=>({name:'Motorista Teste '+i,modal:'UTILITARIO TKS 2025',plate:'C'+String(i).padStart(6,'0')}))
+ ];
+ const db={schema:1,settings:{},drivers:[
+  {id:'val',name:'Valdeir Moreira dos Santos',modal:'old',plate:'ABC1D24',phone:'123',active:true,blocked:true},
+  {id:'luiz',name:'Luiz Nunes',modal:'old',plate:'BCE2F21',active:true,blocked:false},
+  {id:'other',name:'Nome Ausente',modal:'old',plate:'ZZZ9999',active:true}],
+  modals:[{id:'old',name:'UTILITARIO FROTA'}],helpers:[{id:'helper',name:'Ajudante',driver:'val'}],routes:[],folgas:[],shifts:[],statuses:[],regions:[],backupLog:[]};
+ let uidN=0;
+ const ctx={db,clone:x=>JSON.parse(JSON.stringify(x)),uid:()=>String(++uidN),now:()=>new Date().toISOString(),
+  norm:x=>String(x??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim(),
+  plateKey:x=>{const s=String(x||'').replace(/[^a-z0-9]/gi,'').toLowerCase();return s==='folguista'?'':s},
+  terminal:s=>['done','rts','cancelled'].includes(s),SyncCore:{validate:()=>true}};
+ vm.createContext(ctx);vm.runInContext(html.slice(a,b),ctx);
+ const r=vm.runInContext('planRosterImport('+JSON.stringify({format:'DECARGO_ROSTER',version:1,drivers:source})+')',ctx);
+ assert.equal(r.summary.total,30);
+ assert.equal(r.next.drivers.length,30);
+ const val=r.next.drivers.find(d=>d.id==='val');
+ assert.equal(val.name,'Valdeir Moreira dos Santos');
+ assert.equal(val.plate,'ABC1D23');
+ assert.equal(val.blocked,false);
+ assert.equal(r.next.modals.find(m=>m.id===val.modal).name,'UTILITARIO TKS 2025');
+ assert.equal(r.next.drivers.find(d=>d.id==='luiz').name,'Luiz Fellipe Nunes');
+ const dup=r.summary.duplicatePlates.find(p=>p.plate==='LQL4A29');
+ assert.ok(dup);
+ assert.deepEqual(Array.from(dup.names),['Danilo Ribeiro da Silva','Heriklys Eduardo Pereira da Silva']);
+ const shared=r.next.drivers.filter(d=>d.plate==='LQL4A29');
+ assert.equal(shared.length,2);
+ assert.notEqual(shared[0].id,shared[1].id);
+ assert.equal(r.next.helpers[0].driver,'val');
+ assert.ok(r.summary.removed.includes('Nome Ausente'));
+});
