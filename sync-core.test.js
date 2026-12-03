@@ -19,3 +19,18 @@ test('PDF real sintético: extração da tabela pelo PDF.js',async()=>{
  try{const page=await doc.getPage(1),lines=C.rowsFromTextItems((await page.getTextContent()).items),routes=C.parsePlan(lines,base().regions);assert.equal(routes.length,2,JSON.stringify(lines));assert.deepEqual(routes[0].regionIds,['g15','g18']);assert.equal(routes[0].modal,'VAN');assert.deepEqual(routes[1].regionIds,['g1','g16']);assert.equal(routes[1].modal,'VUC PP')}finally{await doc.destroy()}
 });
 test('rejeita veículo bloqueado e placa alterada durante atribuição',()=>{const d=base();d.routes=[r('H1')];d.drivers[0].blocked=true;assert.throws(()=>C.validate(d),/bloqueado/);d.drivers[0].blocked=false;d.drivers[0].plate='DEF4567';assert.throws(()=>C.validate(d),/alterado/)});
+
+test('localidades de Campos no PDF, inclusive Santo Amaro, são reconhecidas',()=>{
+ const regions=base().regions;
+ for(const name of ['Santo Amaro','Santo Amaro de Campos','Mussurepe','Conselheiro Josino','Santo Eduardo','Santa Maria','Travessão','Dores de Macabu','Tocos']){
+  const v=C.scaleRegions(name,regions);assert.deepEqual(v.regionIds,['g1'],name);assert.deepEqual(v.unknown,[],name);
+ }
+});
+test('normaliza contagens, bairros e municípios misturados sem descartar destinos',()=>{
+ const v=C.scaleRegions('Santo Amaro de Campos(30) / Mussurepe(8) / Quissamã(25) / Macaé(5) / Lagomar(2)',base().regions);
+ assert.deepEqual(v.regionIds,['g1','g16','g18']);assert.deepEqual(v.unknown,[]);
+});
+test('localidade desconhecida continua sinalizada, sem classificação inventada',()=>{
+ const v=C.scaleRegions('Santo Amaro / Localidade Inexistente',base().regions);
+ assert.deepEqual(v.regionIds,['g1']);assert.deepEqual(v.unknown,['Localidade Inexistente']);
+});
