@@ -305,17 +305,19 @@ async function readWaveImages(files){
   const top=Math.max(0,y-30),bottom=Math.min(canvas.height,y+band+30);
   await scan(0,top,canvas.width,bottom-top,11,true);
  }
- for(const pass of passes){
-  warnings.push(...pass.warnings);
-  for(const row of pass.rows){
-   const score=(row.wave?20:0)+(row.slot?20:0)+(row.confidence==='alta'?15:row.confidence==='média'?8:0);
-   const prev=found.get(row.code);
-   if(!prev||score>prev.score)found.set(row.code,{...row,score});
-   else if(score===prev.score&&row.wave&&row.slot&&(row.wave!==prev.wave||row.slot!==prev.slot)){
-    found.set(row.code,{...row,wave:'',slot:'',score:0});
-    warnings.push('Rota '+row.code+': leituras divergentes. Confira a onda e vaga.');
-   }
-  }
+ // Consolidate OCR passes by agreement. Conflicting complete readings are not applied.
+ const observations=new Map();
+ for(const pass of passes)for(const row of pass.rows){
+  const list=observations.get(row.code)||[];list.push(row);observations.set(row.code,list);
+ }
+ for(const [code,readings] of observations){
+  const waves=[...new Set(readings.map(r=>r.wave).filter(Boolean))];
+  const slots=[...new Set(readings.map(r=>r.slot).filter(Boolean))];
+  const wave=waves.length===1?waves[0]:'';
+  const slot=slots.length===1?slots[0]:'';
+  if(waves.length>1||slots.length>1)warnings.push('Rota '+code+': imagens apresentaram leituras conflitantes; corrija manualmente.');
+  if(!wave||!slot)warnings.push('Rota '+code+': confira '+(!wave&&!slot?'onda e vaga':!wave?'onda':'vaga')+'.');
+  found.set(code,{code,wave,slot});
  }
  for(const row of found.values()){
   const previous=waveDraft.findIndex(r=>norm(r.code)===norm(row.code));
