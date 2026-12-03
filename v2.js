@@ -328,6 +328,13 @@ async function readWaveImages(files){
   const top=Math.max(0,y-30),bottom=Math.min(canvas.height,y+band+30);
   await scan(0,top,canvas.width,bottom-top,11,true);
  }
+ // Dense dock boards have tiny text in 23 adjacent cells. OCR on narrower
+ // overlapping strips, retaining original page coordinates for reconciliation.
+ const strip=Math.ceil(canvas.width/3);
+ for(let x=0;x<canvas.width;x+=strip){
+  const left=Math.max(0,x-45),right=Math.min(canvas.width,x+strip+45);
+  await scan(left,0,right-left,canvas.height,6,true);
+ }
  // Consolidate OCR passes by agreement. Conflicting complete readings are not applied.
  const observations=new Map();
  for(const pass of passes)for(const row of pass.rows){
