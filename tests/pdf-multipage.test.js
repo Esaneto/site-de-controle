@@ -41,7 +41,7 @@ test('three-page planning PDF recognises exactly 36 routes, including wrapped pl
  assert.equal(data.pageCount,3);
  assert.deepEqual(data.pageCounts,per);
  assert.equal(data.rows.length,36);
- assert.equal(data.rows[2].plate,'TZR8H80');
+ assert.equal(data.rows[1].plate,'TZR8H80');
  assert.equal(data.rows[2].externalDriverId,'1000003');
  assert.equal(data.rows[15].page,1);
  assert.equal(data.rows[16].page,2);
@@ -50,11 +50,15 @@ test('three-page planning PDF recognises exactly 36 routes, including wrapped pl
  assert.ok(!data.warnings.some(w=>w.includes('foram reconhecidas')));
 });
 test('count mismatch is reported, not silently accepted',()=>{
- const p={width:w,height:h,items:[]};
- txt(0,'Data: 2026-12-03 · 36 rotas',.027,51);
- route(0,1,'G1','F2',120);
- p.items=pages[0].filter(x=>x.str.includes('Data:')||x.str==='PM1_G1'||x.str==='F2_PM1'||x.str==='18'||x.str==='Vuc LM 2026'||x.str==='ABC0001');
- const data=Core.parseDecargoPages([p],regions);
+ const items=[],add=(str,x,y)=>items.push({str,transform:[1,0,0,1,w*x,h-y]});
+ add('Data: 2026-12-03 · 36 rotas',.027,51);
+ add('PM1_G1',.032,120);
+ add('F2_PM1',.079,120);
+ add('18',.537,120);
+ add('Vuc LM 2026',.368,120);
+ add('ABC0001',.705,120);
+ const data=Core.parseDecargoPages([{width:w,height:h,items}],regions);
  assert.equal(data.rows.length,1);
+ assert.equal(data.expectedCount,36);
  assert.ok(data.warnings.some(x=>/36 rotas.*1/.test(x)));
 });
