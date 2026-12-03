@@ -109,13 +109,14 @@ function scaleRegions(text,regions){
 }
 function matchScaleDriver(name,drivers,context={}){
  const tokens=x=>norm(x).replace(/\s+[-–—]\s+(?:vuc|hr|pp|van|utilitario)\b.*$/,'').replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(t=>t&&!['de','da','do','das','dos','e'].includes(t));
- const n=tokens(name);if(!n.length)return null;
+ const n=tokens(name).map(t=>({valdeni:'valdirnei',valdenir:'valdirnei'})[t]||t);if(!n.length)return null;
  const exact=drivers.filter(d=>[d.name,d.nick].some(x=>x&&tokens(x).join(' ')===n.join(' ')));
  if(exact.length===1)return exact[0].id;
  if(exact.length>1)return exact.find(d=>d.id===context.driverId)?.id||null;
- if(n.length<2){const matches=drivers.filter(d=>!d.inactive&&[d.name,d.nick].some(x=>tokens(x).includes(n[0])));return matches.length===1?matches[0].id:null;}
+ if(n.length<2){const matches=drivers.filter(d=>!d.inactive&&[d.name,d.nick].some(x=>tokens(x).includes(n[0])));if(matches.length===1)return matches[0].id;if(matches.length)return null;const near=drivers.filter(d=>[d.name,d.nick].some(x=>tokens(x).some(t=>n[0].length>=5&&t.startsWith(n[0])&&t.length-n[0].length<=2)));return near.length===1?near[0].id:null;}
  const candidates=drivers.filter(d=>[d.name,d.nick].some(x=>{const t=tokens(x);return t.length>=n.length&&n.every((v,i)=>n.indexOf(v)<i||t.filter(w=>w===v).length>=n.filter(w=>w===v).length)}));
- return candidates.length===1?candidates[0].id:candidates.find(d=>d.id===context.driverId)?.id||null;
+ if(candidates.length)return candidates.length===1?candidates[0].id:candidates.find(d=>d.id===context.driverId)?.id||null;
+ const aliases={'valdeni':'valdirnei','valdenir':'valdirnei'};const mapped=n.map(t=>aliases[t]||t);const near=drivers.filter(d=>[d.name,d.nick].some(x=>mapped.every(t=>tokens(x).includes(t))));return near.length===1?near[0].id:null;
 }
 function matchScaleRoute(row,routes,context={}){
  const code=x=>norm(x).replace(/^(?:cpm|am1?|pm1?|sd1?)[_-]/,'').replace(/[_-](?:cpm|am1?|pm1?|sd1?)$/,'').replace(/\s/g,'');
