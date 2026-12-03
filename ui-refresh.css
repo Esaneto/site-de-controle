@@ -210,3 +210,32 @@ nav button:not(.on):hover{background:var(--surface-muted)}
  .stats button small{margin-top:3px}
  .fixedadd{bottom:calc(65px + env(safe-area-inset-bottom))}
 }
+
+/* Monochrome dispatch theme: colors only for operational status. */
+:root{
+ --bg:#f7f7f7;--card:#ffffff;--text:#171717;--muted:#626262;
+ --line:#e6e6e6;--blue:#222222;--soft:#f0f0f0;--nav:#171717;
+ --surface-muted:#f5f5f5;--focus:#555555;--shadow:0 2px 12px rgba(0,0,0,.035)
+}
+body.dark{
+ --bg:#171717;--card:#242424;--text:#f5f5f5;--muted:#b7b7b7;
+ --line:#3b3b3b;--blue:#f5f5f5;--soft:#353535;--nav:#101010;
+ --surface-muted:#2c2c2c;--focus:#dedede;--shadow:0 2px 12px rgba(0,0,0,.12)
+}
+header .brand-mark{background:linear-gradient(145deg,#484848,#222222);box-shadow:none}
+button.primary,.shifts button.on,.region-select button.selected{background:#222;color:#fff;border-color:#222}
+body.dark button.primary,body.dark .shifts button.on,body.dark .region-select button.selected{background:#f2f2f2;color:#171717;border-color:#f2f2f2}
+button.primary:hover{background:#383838}
+body.dark button.primary:hover{background:#e0e0e0}
+nav button.on{color:var(--text);background:var(--soft)}
+.op-action-buttons.icon-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.op-action-buttons.icon-actions button{display:grid;place-items:center;font-size:23px;line-height:1;min-height:52px;padding:10px 3px;background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:13px;box-shadow:none}
+.op-action-buttons.icon-actions button:first-child{color:var(--text);border-color:var(--line)}
+.op-action-buttons.icon-actions button:hover,.op-action-buttons.icon-actions button:focus-visible{background:var(--soft)}
+.route-assign-icon{display:grid;place-items:center;width:54px;min-height:48px;font-size:23px;background:var(--soft);border:1px solid var(--line);color:var(--text);border-radius:12px;margin:4px 0 0}
+.route-assign-icon:hover{background:var(--card)}
+.route .code{color:var(--text)!important}
+.route .region.pending{color:var(--muted)}
+.op-list-heading .grow h2{font-size:17px}
+.op-action-buttons.icon-actions button:active,.route-assign-icon:active{transform:scale(.97)}
+@media(max-width:430px){.op-action-buttons.icon-actions{gap:7px}.op-action-buttons.icon-actions button{min-height:50px}}
