@@ -144,18 +144,22 @@ function comparePlanReaders(primary,secondary){
  const difference=[...one].filter(x=>!two.has(x)).concat([...two].filter(x=>!one.has(x)));
  if(difference.length)warn('Os dois leitores discordaram em '+difference.length+' código(s) de rota. Confira os códigos na prévia antes de salvar.');
  const index=new Map(other.rows.map(r=>[identity(r),r]));
- let mismatched=0;
+ let mismatched=0,individualWarnings=0;
+ const fieldNames={cityText:'cidade',neighborhoodText:'bairros',modal:'modal',plate:'placa',driverName:'motorista'};
  for(const row of out.rows){
   const same=index.get(identity(row));if(!same)continue;
   for(const field of ['cityText','neighborhoodText','modal','plate','driverName']){
    const lhs=clean(row[field]),rhs=clean(same[field]);
    if(!lhs&&rhs){row[field]=same[field];continue}
-   if(lhs&&rhs&&lhs!==rhs)mismatched++;
+   if(lhs&&rhs&&lhs!==rhs){
+    mismatched++;
+    if(individualWarnings<12){warn('Rota '+row.code+': conferir '+fieldNames[field]+' (leituras diferentes).');individualWarnings++}
+   }
   }
   if((!row.regionIds||!row.regionIds.length)&&same.regionIds?.length)row.regionIds=[...same.regionIds];
   if((!row.clusters||!row.clusters.length)&&same.clusters?.length)row.clusters=[...same.clusters];
  }
- if(mismatched)warn('Os leitores discordaram em '+mismatched+' campo(s), incluindo destinos, veículos ou placas. Revise as linhas sinalizadas antes de importar.');
+ if(mismatched)warn('Os leitores discordaram em '+mismatched+' campo(s), incluindo destinos, veículos ou placas. Revise os campos sinalizados antes de importar.');
  out.reader='comparacao-gratuita';
  return out;
 }
