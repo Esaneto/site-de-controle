@@ -177,12 +177,20 @@ async function readPlanPDF(f){
  if(planContext!==ctx)return;
  const incomplete=p=>!p||!p.rows?.length||!planPdfAssessment(p).complete||p.warnings?.length||p.rows.some(r=>!r.regionIds?.length||(!r.modal&&!r.driverName)||(!r.plate&&!r.driverName));
  // Use the independent, tested extractor when the device reader cannot recover the table.
- if(incomplete(parsed)&&navigator.onLine&&f.size<=10*1024*1024&&location.protocol!=='file:'){
+ if(navigator.onLine&&f.size<=10*1024*1024&&location.protocol!=='file:'&&(incomplete(parsed)||parsed?.reader==='decargo')){
   try{
    show('Lendo planejamento','<p>Conferindo a tabela com o leitor alternativo da DECARGO…</p>');
    const response=await fetch('/api/parse-plan',{method:'POST',headers:{'Content-Type':'application/pdf',Authorization:'Bearer '+syncConfig.key},body:f,cache:'no-store',signal:AbortSignal.timeout(45000)});
    let result=await response.json();if(!response.ok)throw Error(result.error||'Leitura alternativa indisponível.');
-   if(result.pages?.length&&!result.rows?.length)result=SyncCore.parseScalePages(result.pages,db.regions);if(result.rows?.length){const score=p=>(planPdfAssessment(p).complete?10000:0)+(p.rows?.length||0)*10+(p.rows||[]).filter(x=>x.plate).length*4+(p.rows||[]).filter(x=>x.driverName).length*5+(p.rows||[]).filter(x=>x.wave||x.vaga||x.neighborhoodText).length*2-(p.warnings?.length||0);if(!parsed?.rows?.length||parsed.reader==='decargo'&&result.layout==='planejamento'&&score(result)>score(parsed)||parsed.reader!=='decargo'&&score(result)>score(parsed))parsed=result;}
+   if(result.pages?.length&&!result.rows?.length)result=SyncCore.parseScalePages(result.pages,db.regions);if(result.rows?.length){
+    if(!parsed?.rows?.length)parsed=result;
+    else if(parsed.reader==='decargo'&&result.layout==='planejamento'){
+     parsed=SyncCore.comparePlanReaders(parsed,result);
+    }else{
+     const score=p=>(planPdfAssessment(p).complete?10000:0)+(p.rows?.length||0)*10-(p.warnings?.length||0)*3;
+     if(score(result)>score(parsed))parsed=result;
+    }
+   }
   }catch(e){localError=e.message||localError}
  }
  if(planContext!==ctx)return;
