@@ -185,6 +185,18 @@ async function readPlanPDF(f){
    if(result.pages?.length&&!result.rows?.length)result=SyncCore.parseScalePages(result.pages,db.regions);if(result.rows?.length){const score=p=>(planPdfAssessment(p).complete?10000:0)+(p.rows?.length||0)*10+(p.rows||[]).filter(x=>x.plate).length*4+(p.rows||[]).filter(x=>x.driverName).length*5+(p.rows||[]).filter(x=>x.wave||x.vaga||x.neighborhoodText).length*2-(p.warnings?.length||0);if(!parsed?.rows?.length||parsed.reader==='decargo'&&result.layout==='planejamento'&&score(result)>score(parsed)||parsed.reader!=='decargo'&&score(result)>score(parsed))parsed=result;}
   }catch(e){localError=e.message||localError}
  }
+ if(incomplete(parsed)&&navigator.onLine&&f.size<=10*1024*1024&&location.protocol!=='file:'){
+  try{
+   show('Lendo planejamento','<p>Consultando o assistente IA da DECARGO para conferir as páginas…</p>');
+   const response=await fetch('/api/parse-plan-ai',{method:'POST',headers:{'Content-Type':'application/pdf',Authorization:'Bearer '+syncConfig.key},body:f,cache:'no-store',signal:AbortSignal.timeout(100000)});
+   const ai=await response.json();if(!response.ok)throw Error(ai.error||'Assistente IA indisponível.');
+   if(ai.rows?.length){
+    for(const row of ai.rows)row.regionIds=SyncCore.scaleRegions([row.cityText,row.neighborhoodText].filter(Boolean).join(' / '),db.regions);
+    const quality=p=>(planPdfAssessment(p).complete?10000:0)+(p.rows?.length||0)*10-(p.warnings?.length||0)*3;
+    if(!parsed?.rows?.length||quality(ai)>quality(parsed))parsed=ai;
+   }
+  }catch(e){if(!parsed?.rows?.length)localError=e.message||localError}
+ }
  if(planContext!==ctx)return;
  if(!parsed?.rows?.length){show('PDF não reconhecido','<p class="notice warning">'+esc(localError||'Não encontrei rotas neste documento.')+'</p><p>'+(!navigator.onLine?'Conecte-se à internet para usar o leitor alternativo.':'Use um PDF com rotas, regiões ou cidades e, quando disponíveis, nomes de motoristas. Documentos sem texto selecionável podem não ser reconhecidos.')+'</p><button class="primary" onclick="importPlan()">Selecionar outro PDF</button>');return}
  parsed.pageCount ||= pageTotal||1;parsed.pageCounts ||= [];
