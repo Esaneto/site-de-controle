@@ -71,7 +71,10 @@ function reconcile(current,roster){
   const active=state.routes.some(r=>r.driverId===old.id&&!terminal(r.status));
   old.name=fullName(name,old.name);
   old.phone=String(entry.phone||'').trim();
-  old.regions=String(entry.regions||'').trim();
+  // A contact/vehicle roster without preference columns must never erase
+  // previously confirmed delivery-region preferences.
+  const suppliedRegions=String(entry.regions||'').trim();
+  if(suppliedRegions)old.regions=suppliedRegions;
   old.cycle=String(entry.cycle||'').trim();
   old.rosterNotes=String(entry.notes||'').trim();
   old.review=!!entry.review;
