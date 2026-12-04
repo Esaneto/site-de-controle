@@ -246,3 +246,18 @@ test('importação de PDF não gera custo com API paga de IA',()=>{
  assert.ok(v2.includes("SyncCore.comparePlanReaders(parsed,result)"));
  assert.ok(server.includes("app.post('/api/parse-plan'"));
 });
+
+test('conferência de PDF mantém fila prioritária, permite resolver e reabrir pendências por rota',()=>{
+ assert.match(v2,/function planReviewIssues\(\)/);
+ assert.match(v2,/function togglePlanReview\(id\)/);
+ assert.match(v2,/function focusPlanReview\(i\)/);
+ assert.match(v2,/Number\(review\.has\(a\.id\)\)-Number\(review\.has\(b\.id\)\)/);
+ assert.match(v2,/const state=x=>x\.issues\.some\(t=>!done\.has\(t\.id\)\)\?0:x\.issues\.length\?2:1/);
+ assert.match(v2,/Pendências primeiro\. Ao conferir, o item vai para o fim da fila/);
+ assert.match(v2,/Reabrir/);
+ assert.match(v2,/Marca[r]? conferido/);
+ assert.match(v2,/planContext\.reviewDone=new Set\(\)/);
+ assert.match(v2,/field\('pp'\+i,'Placa do PDF',r\.plate\)/);
+ assert.match(v2,/field\('pt'\+i,'Cidade no PDF',r\.cityText\)/);
+ assert.match(v2,/r\.plate=val\('pp'\+i\)/);
+});
