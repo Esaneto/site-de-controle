@@ -1,7 +1,6 @@
 'use strict';
 const express=require('express'),{Pool}=require('pg'),crypto=require('node:crypto'),path=require('node:path'),Core=require('./sync-core.js');
 const Roster=require('./roster-reconcile.js');
-const DecargoAI=require('./decargo-ai.js');
 const app=express(),bootstrapPassword=process.env.DECARGO_ADMIN_PASSWORD||'',legacyKey=process.env.DECARGO_ACCESS_KEY||'',url=process.env.DATABASE_URL||'',configured=!!url;
 const pool=configured?new Pool({connectionString:url,max:4,connectionTimeoutMillis:10000,idleTimeoutMillis:30000}):null;
 app.disable('x-powered-by');app.set('trust proxy',1);
@@ -76,14 +75,6 @@ app.put('/api/sync',auth,express.json({limit:'12mb'}),async(req,res)=>{
 // The uploaded planning is parsed in memory, never saved or logged.
 const {execFile}=require('node:child_process');let pdfActive=0;const pdfRates=new Map();
 function limitPdf(req,res,next){const t=Date.now();for(const [k,v] of pdfRates)if(v.until<t)pdfRates.delete(k);const old=pdfRates.get(req.ip)||{n:0,until:t+60000};if(old.n>=8||pdfActive>=2||pdfRates.size>5000)return res.status(429).json({error:'Leitura ocupada. Tente novamente em instantes.'});old.n++;pdfRates.set(req.ip,old);next()}
-app.post('/api/parse-plan-ai',auth,limitPdf,express.raw({type:'application/pdf',limit:'10mb'}),async(req,res)=>{
- res.set('Cache-Control','no-store');
- if(!Buffer.isBuffer(req.body)||!req.body.subarray(0,1024).includes(Buffer.from('%PDF-')))return res.status(400).json({error:'Arquivo PDF inválido.'});
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
- try{res.json(await DecargoAI.parseWithAI(req.body,{signal:controller.signal}))}
- catch(e){console.error('DECARGO_AI_PDF',e.message);res.status(e.status||502).json({error:e.message||'Falha no leitor IA.'})}
- finally{clearTimeout(timer)}
-});
 app.post('/api/parse-plan',auth,limitPdf,express.raw({type:'application/pdf',limit:'10mb'}),(req,res)=>{
  res.set('Cache-Control','no-store');
  if(!Buffer.isBuffer(req.body)||!req.body.subarray(0,1024).includes(Buffer.from('%PDF-')))return res.status(400).json({error:'Arquivo PDF inválido.'});
