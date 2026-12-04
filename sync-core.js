@@ -118,6 +118,47 @@ function parseDecargoPages(pages,regions){
  if(expected&&expected!==result.length)warnings.push('O documento informa '+expected+' rotas; foram reconhecidas '+result.length+'.');
  return {rows:result,layout:layouts.size===1?[...layouts][0]:layouts.size?'misto':'',date:detectedDate,warnings,expectedCount:expected||result.length,pageCount:pages.length,pageCounts};
 }
+
+function comparePlanReaders(primary,secondary){
+ if(!primary?.rows?.length)return secondary||primary;
+ if(!secondary?.rows?.length)return primary;
+ const clean=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+ const identity=r=>clean(r.sourceCycle)+'|'+clean(r.code);
+ const quality=p=>{
+  const rows=p.rows||[],expected=Number(p.expectedCount)||0;
+  const ids=rows.map(identity);
+  let score=rows.length*5+(expected&&rows.length===expected?250:expected?-300:0)
+   +rows.filter(r=>r.modal).length*2+rows.filter(r=>(r.regionIds||[]).length).length*2
+   +rows.filter(r=>r.plate).length+rows.filter(r=>r.cityText).length
+   -((p.warnings||[]).length*3);
+  score-=(ids.length-new Set(ids).size)*75;
+  if(p.pageCount&&p.pageCounts?.length===p.pageCount&&p.pageCounts.some(n=>!n))score-=100;
+  return score;
+ };
+ const a=quality(primary),b=quality(secondary),winner=a>=b?primary:secondary,other=a>=b?secondary:primary;
+ // A single generic-scale reader cannot overrule the dedicated planning reader.
+ if(winner.layout!=='planejamento'&&other.layout==='planejamento')return comparePlanReaders(other,{rows:[]});
+ const out={...winner,rows:winner.rows.map(r=>({...r})),warnings:[...(winner.warnings||[])]};
+ const warn=s=>{if(!out.warnings.includes(s))out.warnings.push(s)};
+ const one=new Set(primary.rows.map(identity)),two=new Set(secondary.rows.map(identity));
+ const difference=[...one].filter(x=>!two.has(x)).concat([...two].filter(x=>!one.has(x)));
+ if(difference.length)warn('Os dois leitores discordaram em '+difference.length+' código(s) de rota. Confira os códigos na prévia antes de salvar.');
+ const index=new Map(other.rows.map(r=>[identity(r),r]));
+ let mismatched=0;
+ for(const row of out.rows){
+  const same=index.get(identity(row));if(!same)continue;
+  for(const field of ['cityText','neighborhoodText','modal','plate','driverName']){
+   const lhs=clean(row[field]),rhs=clean(same[field]);
+   if(!lhs&&rhs){row[field]=same[field];continue}
+   if(lhs&&rhs&&lhs!==rhs)mismatched++;
+  }
+  if((!row.regionIds||!row.regionIds.length)&&same.regionIds?.length)row.regionIds=[...same.regionIds];
+  if((!row.clusters||!row.clusters.length)&&same.clusters?.length)row.clusters=[...same.clusters];
+ }
+ if(mismatched)warn('Os leitores discordaram em '+mismatched+' campo(s), incluindo destinos, veículos ou placas. Revise as linhas sinalizadas antes de importar.');
+ out.reader='comparacao-gratuita';
+ return out;
+}
 function scaleRegions(text,regions){
  const key=x=>norm(x).replace(/[‐‑‒–—−]/g,'-').replace(/\s*\(\s*\d+\s*\)/g,'').replace(/\b(?:cluster|regiao|municipio|cidade|bairro|localidade|distrito)\s*:\s*/g,'').replace(/[.!?]+$/g,'').replace(/\s+/g,' ').trim();
  const map=new Map(),active=new Set(regions.map(r=>r.id));
@@ -249,5 +290,5 @@ function auditChanges(before,after){
  if(!equal(before?.backupLog,after?.backupLog)&&after?.backupLog?.length>(before?.backupLog?.length||0))list.push({entity:'backup',id:'backup',label:'Importação de backup',action:'Importação',fields:[],before:null,after:sanitize(after.backupLog.slice(before?.backupLog?.length||0))});
  return list;
 }
- return {auditChanges,validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,scaleRegions,matchScaleDriver,matchScaleRoute,rowsFromTextItems,terminal,collections};
+ return {auditChanges,validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,comparePlanReaders,scaleRegions,matchScaleDriver,matchScaleRoute,rowsFromTextItems,terminal,collections};
 });
