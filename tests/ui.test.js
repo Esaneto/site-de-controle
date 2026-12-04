@@ -261,3 +261,21 @@ test('conferência de PDF mantém fila prioritária, permite resolver e reabrir 
  assert.match(v2,/field\('pt'\+i,'Cidade no PDF',r\.cityText\)/);
  assert.match(v2,/r\.plate=val\('pp'\+i\)/);
 });
+
+test('lista histórica de preferências pode ser consultada e corrigida no aplicativo',()=>{
+ assert.match(html,/const PREF_REFERENCE=\[/);
+ assert.match(html,/function renderDriverPreferences\(\)/);
+ assert.match(html,/Preferências dos motoristas/);
+ assert.match(html,/function editDriverPreference\(id\)/);
+ assert.match(html,/function saveDriverPreference\(id\)/);
+ assert.match(html,/const p=parts\(preferenceRegions\(d\)\)/);
+ assert.match(html,/const n=norm\(preferenceNotes\(d\)\)/);
+ assert.match(html,/if\(!d\|\|d\.preferenceConfirmed\)return null/);
+ assert.match(html,/d\.preferenceConfirmed=true/);
+ const matches=html.match(/const PREF_REFERENCE=(\[[^\n]+\]);/);
+ assert.ok(matches,'Referência histórica de preferências não encontrada');
+ const rows=JSON.parse(matches[1]);
+ assert.equal(rows.length,25);
+ assert.ok(rows.some(r=>r[0].includes('Carlos trajano')&&r[1].includes('Aperibé')));
+ assert.match(fs.readFileSync('roster-reconcile.js','utf8'),/if\(suppliedRegions\)old\.regions=suppliedRegions/);
+});
