@@ -238,3 +238,11 @@ test('ondas podem ser salvas mesmo com vaga faltante ou duplicada',()=>{
  assert.match(v2,/Você pode importar agora e editar depois/);
  assert.doesNotMatch(v2,/if\(!target\|\|!\/\^\\d\+\$\/\.test\(r\.wave\).*slots\.has\(key\)/);
 });
+
+test('importação de PDF não gera custo com API paga de IA',()=>{
+ const server=fs.readFileSync('server.js','utf8');
+ assert.ok(!v2.includes("fetch('/api/parse-plan-ai'"));
+ assert.ok(!server.includes("app.post('/api/parse-plan-ai'"));
+ assert.ok(v2.includes("SyncCore.comparePlanReaders(parsed,result)"));
+ assert.ok(server.includes("app.post('/api/parse-plan'"));
+});
