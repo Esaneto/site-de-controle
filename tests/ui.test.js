@@ -279,3 +279,23 @@ test('lista histórica de preferências pode ser consultada e corrigida no aplic
  assert.ok(rows.some(r=>r[0].includes('Carlos trajano')&&r[1].includes('Aperibé')));
  assert.match(fs.readFileSync('roster-reconcile.js','utf8'),/if\(suppliedRegions\)old\.regions=suppliedRegions/);
 });
+
+test('filtro de distância prioriza rotas mais distantes de Campos sem serviços pagos',()=>{
+ assert.match(html,/Distância · mais longe primeiro/);
+ assert.match(html,/visible\.slice\(\)\.sort\(operationDistanceCompare\)/);
+ assert.match(html,/Distância não identificada/);
+ const begin=html.indexOf('const OP_DISTANCE_BASE='),end=html.indexOf("let operationView='list';",begin);
+ assert.ok(begin>0&&end>begin,'Cálculo de distâncias não localizado');
+ const sandbox={norm:s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim(),KEY:'test',localStorage:{getItem:()=>null},esc:s=>s};
+ vm.createContext(sandbox);
+ vm.runInContext(html.slice(begin,end)+'\nthis.distance=operationRouteDistance;this.compare=operationDistanceCompare;',sandbox);
+ const route=(name)=>({code:name,planCity:name,regionNames:[]});
+ const far=sandbox.distance(route('Aperibé')),near=sandbox.distance(route('São João da Barra'));
+ assert.ok(far.km>near.km);
+ assert.equal(sandbox.distance(route('Campos')).km,0);
+ assert.equal(sandbox.distance(route('Destino desconhecido')),null);
+ assert.ok(sandbox.compare(route('Aperibé'),route('Campos'))<0);
+ assert.ok(sandbox.compare(route('Destino desconhecido'),route('Campos'))>0);
+ const combined={code:'I3',planCity:'Carapebus / Macaé',regionNames:[]};
+ assert.equal(sandbox.distance(combined).name,'Macaé');
+});
