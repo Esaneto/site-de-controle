@@ -58,3 +58,26 @@ test('Nova rota prevalece sobre rota antiga em correspondências',()=>{
  const onlyOld=C.matchScaleRoute({code:'F2',newCode:'F2',originalCode:'G1',regionIds:[],modal:''},routes.slice(0,1),{date:'2026-12-03',shiftId:'pm1'});
  assert.equal(onlyOld.kind,'new');
 });
+
+test('leitores gratuitos escolhem as 36 rotas completas e preservam placas quando disponíveis',()=>{
+ const local={layout:'planejamento',rows:[
+  {code:'F2',sourceCycle:'PM1',modal:'VUC',cityText:'Macaé',plate:'',regionIds:['g18']},
+  {code:'F3',sourceCycle:'PM1',modal:'VAN',cityText:'Campos',plate:'ABC1D23',regionIds:['g1']}
+ ],expectedCount:3,pageCount:1,pageCounts:[2],warnings:[]};
+ const server={layout:'planejamento',rows:[
+  {code:'F2',sourceCycle:'PM1',modal:'VUC',cityText:'Macaé',plate:'XPT2F65',regionIds:['g18']},
+  {code:'F3',sourceCycle:'PM1',modal:'VAN',cityText:'Campos',plate:'ABC1D23',regionIds:['g1']},
+  {code:'F4',sourceCycle:'PM1',modal:'VAN',cityText:'Quissamã',plate:'ABC4D56',regionIds:['g6']}
+ ],expectedCount:3,pageCount:1,pageCounts:[3],warnings:[]};
+ const result=C.comparePlanReaders(local,server);
+ assert.equal(result.rows.length,3);
+ assert.equal(result.reader,'comparacao-gratuita');
+ assert.ok(result.warnings.some(x=>x.includes('código(s) de rota')));
+});
+test('leitores gratuitos combinam campos faltantes e avisam divergências sem criar rotas extras',()=>{
+ const first={layout:'planejamento',rows:[{code:'F2',sourceCycle:'PM1',modal:'VUC',cityText:'Macaé',plate:'',regionIds:['g18']}],expectedCount:1,pageCount:1,pageCounts:[1],warnings:[]};
+ const second={layout:'planejamento',rows:[{code:'F2',sourceCycle:'PM1',modal:'VUC',cityText:'Macaé',plate:'ABC1D23',regionIds:['g18']}],expectedCount:1,pageCount:1,pageCounts:[1],warnings:[]};
+ const result=C.comparePlanReaders(first,second);
+ assert.equal(result.rows.length,1);
+ assert.equal(result.rows[0].plate,'ABC1D23');
+});
