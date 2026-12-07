@@ -82,7 +82,7 @@ function showAvailability(){
 
 
 /* Guided operation, using existing persistence and conflict-aware sync. */
-function flowPartner(d){return /\b(agregad[oa]s?|spot)\b/.test(norm(mod(d.modal)||d.modalName||''))}
+function flowPartner(d){const m=norm(mod(d.modal)||d.modalName||'');return /\b(agregad[oa]s?|spot|passeio)\b/.test(m)||/^(hr|pp|vuc pp|vuc hr)\b/.test(m)}
 function flowKey(d,day=date,cycle=shift){return 'availability:'+day+':'+encodeURIComponent(cycle)+':'+encodeURIComponent(d.id)}
 function flowState(d,day=date,cycle=shift){
  const name=norm(sh(cycle)?.name),details=norm([d.cycle,preferenceNotes(d),d.regions].join(' '));
@@ -104,7 +104,7 @@ function flowAvailable(){return flowPeople().filter(x=>x.s[0]==='yes').map(x=>x.
 let flowSearch='',flowFilter='pending';
 function flowSave(values){
  const old={};for(const [key,value] of values){old[key]=db.settings[key];if(value===null)delete db.settings[key];else db.settings[key]=value}
- if(persist())return true;
+ if(persist()){render();return true}
  for(const key of Object.keys(old)){if(old[key]===undefined)delete db.settings[key];else db.settings[key]=old[key]}
  toast('Falha ao salvar disponibilidade');return false;
 }
@@ -159,6 +159,88 @@ function flowCopy(){if(!current().length)return toast('Nenhuma rota neste ciclo'
 function flowNext(r){return ({to_assign:['assigned','Confirmar atribuição'],assigned:['arrived','Chegou'],arrived:['loading','Carregando'],loading:['out','Saiu']})[r.status]||null}
 function flowAdvance(id){const r=get(db.routes,id),n=r&&flowNext(r);if(n&&!terminal(r.status)&&!(selectedRoutes.has(id)&&selectedRoutes.size>1))changeStatus(id,n[0])}
 function flowRouteActions(r){const n=flowNext(r),id=enc(r.id);return '<div class="flow-actions">'+(r.plate?'<button onclick="copyText(get(db.routes,dec(\''+id+'\')).plate)">Copiar placa</button>':'')+(n&&r.driverId&&!(selectedRoutes.has(r.id)&&selectedRoutes.size>1)?'<button class="primary" onclick="flowAdvance(dec(\''+id+'\'))">'+n[1]+'</button>':'')+'</div>'}
+
+
+function flowVehicleClass(value){
+ const m=norm(value).replace(/[^a-z0-9]+/g,' ');
+ if(/\bpp\b|ppsdd/.test(m))return 'pp';
+ if(/\bhr\b/.test(m))return 'hr';
+ if(/\bvuc\b.*\blm\b/.test(m))return 'lm';
+ if(/\b(vuc|caminhao|truck|toco)\b/.test(m))return 'vuc';
+ if(/\b(van|sprinter|ducato|master|boxer)\b/.test(m))return 'van';
+ if(/\b(utilitarios?|fiorino)\b/.test(m))return 'util';
+ if(/\bpasseio\b/.test(m))return 'car';
+ return '';
+}
+function flowVehicleOK(d,r){
+ const required=flowVehicleClass(r.planModal),actual=flowVehicleClass(mod(d.modal)||d.modalName);
+ if(!required||!actual)return false;
+ if(required===actual)return true;
+ // Unspecified VUC accepts only a registered VUC subtype. Do not guess HR/PP/LM equivalences.
+ if(required==='vuc')return ['vuc','hr','pp','lm'].includes(actual);
+ if(required==='car')return ['util','van','vuc','hr','pp','lm'].includes(actual);
+ if(required==='util')return ['van','vuc','hr','pp','lm'].includes(actual);
+ if(required==='van')return ['vuc','pp','lm'].includes(actual);
+ return false;
+}
+function flowRegionKey(s){
+ const key=norm(String(s||'').replace(/\(\d+\)/g,'')).replace(/\s+/g,' ');
+ return ({'campos dos goytacazes':'campos','sao francisco de itabapoana':'sao francisco','cardoso':'cardoso moreira','conceicao':'conceicao de macabu','macabu':'conceicao de macabu','sjb':'sao joao da barra'})[key]||key;
+}
+function flowRegionOK(d,r){
+ if(preferenceRestriction(d,r))return false;
+ if(!flowPartner(d))return true;
+ const raw=preferenceRegions(d);
+ if(!raw)return false;
+ const parts=s=>String(s||'').split(/[,;\/]|\s+e\s+/).map(flowRegionKey).filter(Boolean);
+ const allowed=parts(raw),cities=parts(r.planCity||r.regionNames.join(' / '));
+ if(!cities.length)return false;
+ if(allowed.includes('todas as regioes')||allowed.includes('todas regioes')||allowed.includes('todas as areas')||allowed.includes('todas areas'))return true;
+ // All listed destinations must match. Unknown or partial preferences require manual review.
+ return cities.every(c=>allowed.includes(c));
+}
+function flowRank(d,r){
+ const exact=flowVehicleClass(mod(d.modal)||d.modalName)===flowVehicleClass(r.planModal);
+ return (flowPartner(d)?0:1000)+(exact?100:0)+preferenceScore(d,r);
+}
+function flowCanSuggest(d,r){return !!(d&&r&&!d.review&&flowState(d)[0]==='yes'&&flowVehicleOK(d,r)&&flowRegionOK(d,r))}
+function flowSuggestions(){
+ const people=flowAvailable(),used=new Set(),plates=new Set(),planned=[];
+ const routes=current().filter(r=>!r.driverId&&!terminal(r.status)&&r.code&&r.planModal);
+ // Scarce routes first, then route code. Reserve each driver and each plate only once.
+ routes.sort((a,b)=>people.filter(d=>flowCanSuggest(d,a)).length-people.filter(d=>flowCanSuggest(d,b)).length||String(a.code).localeCompare(String(b.code),'pt-BR',{numeric:true}));
+ for(const r of routes){
+ const candidates=people.filter(d=>!used.has(d.id)&&!plates.has(plateKey(d.plate))&&flowCanSuggest(d,r)).sort((a,b)=>flowRank(b,r)-flowRank(a,r)||a.name.localeCompare(b.name,'pt-BR'));
+ if(!candidates.length)continue;
+ const d=candidates[0];planned.push({route:r.id,driver:d.id});used.add(d.id);plates.add(plateKey(d.plate));
+ }
+ return planned;
+}
+let flowDraft=[],flowDraftScope='';
+function flowScaleMenu(){
+ show('Montar escala · '+(sh(shift)?.name||''),'<p class="muted">Escolha uma rota e atribua manualmente ou gere uma sugestão usando somente motoristas confirmados.</p><button class="primary" onclick="flowPreview()">Gerar sugestão de escala</button><button class="menuaction" onclick="closeSheet();filter=\'vac\';search=\'\';render()">Ver rotas sem motorista</button><button class="menuaction" onclick="flowOpen()">Conferir disponibilidade</button><button class="menuaction" onclick="shareScale()">Editar texto para WhatsApp</button>');
+}
+function flowPreview(){
+ flowDraft=flowSuggestions();flowDraftScope=date+'|'+shift;
+ const pending=current().filter(r=>!r.driverId&&!terminal(r.status)),picked=new Set(flowDraft.map(x=>x.route));
+ show('Conferir sugestão','<p><b>'+flowDraft.length+' de '+pending.length+' rotas sem motorista</b></p><p class="muted">Prioriza frota e preferências. Submodal desconhecido, cadastro a conferir e região de agregado não confirmada ficam para decisão manual. Nenhuma rota existente será substituída.</p>'+flowDraft.map(x=>{const r=get(db.routes,x.route),d=driver(x.driver);return '<div class="flow-person"><b>'+esc(r.code+' — '+(r.planCity||r.regionNames.join(' / ')))+'</b><span>'+esc(d.name)+'</span><small>'+esc(mod(d.modal)+' · '+d.plate)+'</small></div>'}).join('')+(pending.some(r=>!picked.has(r.id))?'<details><summary>Rotas restantes</summary>'+pending.filter(r=>!picked.has(r.id)).map(r=>'<div>'+esc(r.code+' — '+(r.planCity||r.regionNames.join(' / '))+' · '+(r.planModal||'modal a definir'))+'</div>').join('')+'</details>':'')+(flowDraft.length?'<button class="primary" onclick="flowApplyScale()">Aplicar '+flowDraft.length+' sugestões</button>':'')+'<button class="menuaction" onclick="flowScaleMenu()">Voltar</button>');
+}
+function flowApplyScale(){
+ if(flowDraftScope!==date+'|'+shift||!flowDraft.length)return toast('A sugestão expirou. Gere novamente.');
+ const used=new Set(),plates=new Set();
+ for(const x of flowDraft){
+ const r=get(db.routes,x.route),d=driver(x.driver),p=d&&plateKey(d.plate);
+ if(!r||r.driverId||terminal(r.status)||r.date!==date||r.shiftId!==shift||!flowCanSuggest(d,r)||used.has(d.id)||plates.has(p))return toast('A operação mudou. Gere a sugestão novamente.');
+ used.add(d.id);plates.add(p);
+ }
+ const before=clone(db);
+ try{
+ for(const x of flowDraft){const r=get(db.routes,x.route),d=driver(x.driver);Object.assign(r,{driverId:d.id,driverName:d.name,driverNick:d.nick||'',plate:d.plate,modalName:mod(d.modal),status:'to_assign',late:false});event(r,'atribuição',d.name);event(r,'status','to_assign')}
+ validate(db);
+ if(!persist())throw Error('Não foi possível salvar');
+ }catch(e){db=before;return toast(e.message)}
+ const count=flowDraft.length;flowDraft=[];closeSheet();filter='all';search='';render();toast(count+' rotas atribuídas');
+}
 
 function eligible(d,day=date,except=null){return driverFree(d,day,except)&&!activePlate(d.plate,except,d.id)}
 function state(d,day=date){if(!d.active||d.rosterRetired)return 'inactive';let busy=activeRoutes(d.id)[0];if(busy)return busy.status;if(isOff(d.id,day))return 'folga';if(d.blocked||activePlate(d.plate,null,d.id))return 'blocked';return 'free'}
@@ -313,7 +395,7 @@ function renderOperationWaves(list){
  const sort=(a,b)=>operationWaveOrder==='rota'?String(a.code||'').localeCompare(String(b.code||''),'pt-BR',{numeric:true}):(Number(a.vaga)||Infinity)-(Number(b.vaga)||Infinity)||String(a.code||'').localeCompare(String(b.code||''),'pt-BR',{numeric:true});
  return [...groups.keys()].sort((a,b)=>(a||Infinity)-(b||Infinity)).map(n=>'<section class="wave-section"><div class="wave-title"><h3>'+(n?'Onda '+n:'Aguardando onda')+'</h3><small>'+groups.get(n).length+' rotas</small></div><div class="wave-grid '+(operationView==='grid'?'compact-route-grid':'route-list')+'">'+groups.get(n).sort(sort).map(r=>'<div>'+(operationView==='grid'?compactRouteCard(r):routeCard(r))+'</div>').join('')+'</div></section>').join('');
 }
-function renderOp(){let rows=current(),free=freeDrivers(),vac=rows.filter(r=>!r.driverId),late=rows.filter(r=>r.late&&!terminal(r.status)),filled=rows.length-vac.length;let stats=[['free',free.length,'Drivers disponíveis','var(--text)'],['vac',vac.length,'Rotas sem driver','var(--text)'],['assigned',filled,'Rotas com driver','var(--text)']];let list=rows.filter(r=>filter==='all'||filter==='vac'&&!r.driverId||filter==='assigned'&&!!r.driverId).filter(r=>norm([r.code,r.vaga,r.plate,driver(r.driverId)?.plate,r.driverName,driver(r.driverId)?.name,driver(r.driverId)?.nick,...r.regionNames].join(' ')).includes(norm(search)));return `<div class="stack op-dashboard"><div class="card op-context"><div class="op-date-row"><div><span class="section-eyebrow">Painel operacional</span><h2>Operação do dia</h2><small>${date===today()?'Hoje':'Data selecionada'}</small></div><div class="date-group"><button type="button" onclick="moveOperationDate(-1)" aria-label="Dia anterior">‹</button>${dateControl()}<button type="button" onclick="moveOperationDate(1)" aria-label="Próximo dia">›</button></div></div><div class="shifts" style="grid-template-columns:repeat(${Math.min(4,db.shifts.filter(s=>!s.inactive||s.id===shift).length)},minmax(0,1fr))">${db.shifts.filter(s=>!s.inactive||s.id===shift).map(s=>`<button class="${s.id===shift?'on':''}" onclick="setShift(dec('${enc(s.id)}'))">${esc(s.name)}<small>${esc(s.time||'Sem horário')}</small></button>`).join('')}</div></div><div class="stats op-stats">${stats.map(([k,n,t,c])=>`<button class="${filter===k?'on':''}" onclick="setFilter('${k}')"><b style="color:${c}">${n}</b><small>${t}</small></button>`).join('')}</div><div class="flow-workflow" aria-label="Etapas da operação"><button class="primary" onclick="flowOpen()">1. Disponibilidade<small>${flowAvailable().length} confirmados</small></button><button onclick="importPlan()">2. Planejamento<small>${rows.length} rotas · importar PDF</small></button><button onclick="filter='vac';render()">3. Montar escala<small>${vac.length} sem motorista</small></button><button onclick="filter='all';render()">4. Expedição<small>Ver todas as rotas</small></button></div><div class="op-heading op-list-heading"><div class="grow"><h2>Escala ${esc(sh(shift)?.name||'')}</h2></div><div class="op-view-switch" role="group" aria-label="Visualização das rotas"><button type="button" class="${operationView==='list'?'on':''}" onclick="setOperationView('list')" aria-label="Visualizar como lista" aria-pressed="${operationView==='list'}" title="Lista">☰</button><button type="button" class="${operationView==='grid'?'on':''}" onclick="setOperationView('grid')" aria-label="Visualizar como grade" aria-pressed="${operationView==='grid'}" title="Grade">▦</button></div><button type="button" onclick="flowOpen()" aria-label="Ver motoristas disponíveis por modal" title="Disponibilidade">👥</button><button onclick="flowCopy()" aria-label="Copiar escala WhatsApp" title="Copiar escala diretamente">💬 Copiar</button><button class="ghost" onclick="opMenu()" aria-label="Mais opções">⋯</button></div><div class="op-action-buttons icon-actions" role="group" aria-label="Ações da operação"><button type="button" onclick="importPlan()" aria-label="Importar PDF" title="Importar PDF">📄</button><button type="button" onclick="openWaveImage()" aria-label="Organizar ondas" title="Organizar ondas">🌊</button><button type="button" onclick="createVacancy(false)" aria-label="Criar rota" title="Criar rota">🖼️</button><button type="button" onclick="openQuickDriverSearch()" aria-label="Atribuir motorista" title="Atribuir motorista">🚗</button></div>${filter!=='free'?operationWaveFilters()+batchToolbar():''}<div class="op-filterbar" style="align-items:center;gap:7px"><button type="button" class="${operationDistanceOrder?'on':''}" aria-pressed="${operationDistanceOrder}" onclick="setOperationDistanceOrder()">📍 Distância · mais longe primeiro ${operationDistanceOrder?'✓':''}</button><small>${operationDistanceOrder?'Prioridade por distância em linha reta desde Campos; não é quilometragem rodoviária.':'Ordenar rotas por distância a partir de Campos'}</small></div><input id="q" class="search op-search" type="search" aria-label="Pesquisar rota, vaga, destino ou motorista" value="${esc(search)}" placeholder="🔎 Buscar rota, vaga, placa ou motorista" oninput="liveSearch('q','search')">${filter!=='all'?`<div class="row between"><small>Filtro: ${({free:'Drivers disponíveis',vac:'Rotas sem driver',assigned:'Rotas com driver'})[filter]}</small><button class="ghost" onclick="setFilter('${filter}')">Limpar</button></div>`:''}${filter==='free'?free.map(d=>quickItem(d)).join('')||'<div class="empty">Nenhum motorista disponível.</div>':renderOperationWaves(list)||'<div class="empty">'+(rows.length?'Nenhuma rota neste filtro.':'Nenhuma rota neste ciclo. Use 🖼️ para criar uma rota ou 📄 para importar a escala.')+'</div>'}</div>`}
+function renderOp(){let rows=current(),free=flowAvailable(),vac=rows.filter(r=>!r.driverId),late=rows.filter(r=>r.late&&!terminal(r.status)),filled=rows.length-vac.length;let stats=[['free',free.length,'Drivers disponíveis','var(--text)'],['vac',vac.length,'Rotas sem driver','var(--text)'],['assigned',filled,'Rotas com driver','var(--text)']];let list=rows.filter(r=>filter==='all'||filter==='vac'&&!r.driverId||filter==='assigned'&&!!r.driverId).filter(r=>norm([r.code,r.vaga,r.plate,driver(r.driverId)?.plate,r.driverName,driver(r.driverId)?.name,driver(r.driverId)?.nick,...r.regionNames].join(' ')).includes(norm(search)));return `<div class="stack op-dashboard"><div class="card op-context"><div class="op-date-row"><div><span class="section-eyebrow">Painel operacional</span><h2>Operação do dia</h2><small>${date===today()?'Hoje':'Data selecionada'}</small></div><div class="date-group"><button type="button" onclick="moveOperationDate(-1)" aria-label="Dia anterior">‹</button>${dateControl()}<button type="button" onclick="moveOperationDate(1)" aria-label="Próximo dia">›</button></div></div><div class="shifts" style="grid-template-columns:repeat(${Math.min(4,db.shifts.filter(s=>!s.inactive||s.id===shift).length)},minmax(0,1fr))">${db.shifts.filter(s=>!s.inactive||s.id===shift).map(s=>`<button class="${s.id===shift?'on':''}" onclick="setShift(dec('${enc(s.id)}'))">${esc(s.name)}<small>${esc(s.time||'Sem horário')}</small></button>`).join('')}</div></div><div class="stats op-stats">${stats.map(([k,n,t,c])=>`<button class="${filter===k?'on':''}" onclick="${k==='free'?'flowOpen()':`setFilter('${k}')`}"><b style="color:${c}">${n}</b><small>${t}</small></button>`).join('')}</div><div class="flow-workflow" aria-label="Etapas da operação"><button class="primary" onclick="flowOpen()">1. Disponibilidade<small>${flowAvailable().length} confirmados</small></button><button onclick="importPlan()">2. Planejamento<small>${rows.length} rotas · importar PDF</small></button><button onclick="flowScaleMenu()">3. Montar escala<small>${vac.length} sem motorista</small></button><button onclick="filter='all';render()">4. Expedição<small>Ver todas as rotas</small></button></div><div class="op-heading op-list-heading"><div class="grow"><h2>Escala ${esc(sh(shift)?.name||'')}</h2></div><div class="op-view-switch" role="group" aria-label="Visualização das rotas"><button type="button" class="${operationView==='list'?'on':''}" onclick="setOperationView('list')" aria-label="Visualizar como lista" aria-pressed="${operationView==='list'}" title="Lista">☰</button><button type="button" class="${operationView==='grid'?'on':''}" onclick="setOperationView('grid')" aria-label="Visualizar como grade" aria-pressed="${operationView==='grid'}" title="Grade">▦</button></div><button onclick="flowCopy()" aria-label="Copiar escala WhatsApp" title="Copiar escala diretamente">💬 Copiar</button><button class="ghost" onclick="opMenu()" aria-label="Mais opções">⋯</button></div><details><summary class="muted" style="padding:8px;cursor:pointer">Outras ações: ondas, criar rota e atribuição manual</summary><div class="op-action-buttons icon-actions" role="group" aria-label="Ações da operação"><button type="button" onclick="importPlan()" aria-label="Importar PDF" title="Importar PDF">📄</button><button type="button" onclick="openWaveImage()" aria-label="Organizar ondas" title="Organizar ondas">🌊</button><button type="button" onclick="createVacancy(false)" aria-label="Criar rota" title="Criar rota">🖼️</button><button type="button" onclick="openQuickDriverSearch()" aria-label="Atribuir motorista" title="Atribuir motorista">🚗</button></div></details>${filter!=='free'?operationWaveFilters()+batchToolbar():''}<div class="op-filterbar" style="align-items:center;gap:7px"><button type="button" class="${operationDistanceOrder?'on':''}" aria-pressed="${operationDistanceOrder}" onclick="setOperationDistanceOrder()">📍 Distância · mais longe primeiro ${operationDistanceOrder?'✓':''}</button><small>${operationDistanceOrder?'Prioridade por distância em linha reta desde Campos; não é quilometragem rodoviária.':'Ordenar rotas por distância a partir de Campos'}</small></div><input id="q" class="search op-search" type="search" aria-label="Pesquisar rota, vaga, destino ou motorista" value="${esc(search)}" placeholder="🔎 Buscar rota, vaga, placa ou motorista" oninput="liveSearch('q','search')">${filter!=='all'?`<div class="row between"><small>Filtro: ${({free:'Drivers disponíveis',vac:'Rotas sem driver',assigned:'Rotas com driver'})[filter]}</small><button class="ghost" onclick="setFilter('${filter}')">Limpar</button></div>`:''}${filter==='free'?free.map(d=>quickItem(d)).join('')||'<div class="empty">Nenhum motorista disponível.</div>':renderOperationWaves(list)||'<div class="empty">'+(rows.length?'Nenhuma rota neste filtro.':'Nenhuma rota neste ciclo. Use 🖼️ para criar uma rota ou 📄 para importar a escala.')+'</div>'}</div>`}
 
 const PREF_REFERENCE=[["Pedro Luiz Silva de Souza","Carapebus, Conceição de Macabu, Quissamã","Só não faz Campos e Macaé. Mora longe, avisar antes."],["Joao paulo da silva Magalhães","Todas as regiões",""],["Carlos trajano bouças pereira","Aperibé, Itaocara","Mora longe (avisar antes)."],["Valtair dos Santos Ferreira","Campos, Baixada, São João da Barra",""],["Marcelo cordeiro","Campos, Quissamã, Carapebus, Macaé",""],["Sanderson Sampaio Pinheiro","Macaé, Quissamã, Campos",""],["Bruno Nascimento da Conceição ferro","Carapebus",""],["Eduarda França Fanni Couto","Campos centro, Baixada, São João da Barra",""],["Thiago Cardoso Rabelo Souza","Macaé","Mora longe, só AM."],["João Victor Inácia dos Santos Silva","Macaé, Conceição de Macabu, Carapebus",""],["Christian Lamonica de Azeredo Duarte","Cluster 12, Guandu, Ribeiro do Amaro, Conselheiro Josino, Vila Nova, Morro do Coco, Chave do Paraíso, Murundu, Santa Maria, Santo Eduardo","Mora longe, avisar cedo."],["Ozeas Vasques","Carapebus, Quissamã, Conceição de Macabu, Macaé","Mora longe, avisar antes."],["Julio Cesar Souza Viveiros Junior","Campos, São João da Barra",""],["Valdeni","Campos, Baixada Farol, São João da Barra",""],["Guilherme Siqueira Ferreira","Penha, Jóquei, Turf, Imperial, Centro, Pecuária","Toda região central até Imperial Goytacazes."],["Pedro Medeiros","Quissamã, Macaé, Carapebus, Conceição de Macabu","Mora longe, ligar antes."],["João Vitor da Silva","Campos, Baixada, São João da Barra",""],["Marcio Pereira da Silva Gonçalves","Campos, Guarus, Baixada",""],["Daniel Domingos de Freitas Junior","Campos","Se não houver Campos, todas as regiões."],["Cesar Augusto Andrade Siqueira","Conceição de Macabu, Quissamã, Carapebus","Não tendo essas cidades, Macaé."],["Thiago Pessanha Santanna","Cardoso, Italva, Quissamã, Carapebus, Conceição de Macabu, Baixada, São João da Barra, Campos","Só trabalha no AM. Só não faz Macaé."],["Jorge Luiz Pessanha Batista Júnior","Todas as regiões","Não faz Aperibé."],["Ricardo Frazão Fonseca","Carapebus, Conceição de Macabu","Mora longe, ligar antes."],["Leonardo Frazão Fonseca","Conceição de Macabu, Carapebus, Quissamã","Mora longe, ligar antes, só roda no AM."],["Diones Santos da Costa","Campos",""]]; // Operational preferences recovered from Decargo's 2026-12-02 list; read-only reference.
 let preferenceSearch='';
