@@ -225,7 +225,7 @@ function matchScaleRoute(row,routes,context={}){
  return compatible.length===1?{id:compatible[0].id,kind:'suggested'}:compatible.length>1?{id:'',kind:'ambiguous',ids:compatible.map(r=>r.id)}:{id:'',kind:'new'};
 }
 function parseScalePages(pages,regions){
- const rows=[],warnings=[];let date='',sourceCycle='',modal='',header=null;
+ const rows=[],warnings=[];let date='',sourceCycle='',modal='',header=null,pending=null;
  const clean=x=>String(x||'').replace(/[\u0000\u200b-\u200f]/g,'').replace(/\s+/g,' ').trim(),k=x=>norm(x).replace(/\s+/g,' ');
  const dateRx=/\b(\d{2})[\/.-](\d{2})[\/.-](20\d{2})\b/,isoRx=/\b(20\d{2})[-/](\d{2})[-/](\d{2})\b/;
  const cycleRx=/\b(?:escala|ciclo|expedicao)\s*[:\-–—]?\s*(CPM|AM1|PM1|SD1|AM|PM|SD)\b/i;
@@ -251,7 +251,7 @@ function parseScalePages(pages,regions){
   for(const l of lines){
    const cells=l.items.sort((a,b)=>a.x-b.x),line=cells.map(c=>c.str).join(' '),n=k(line),dm=line.match(dateRx),im=line.match(isoRx),cm=n.match(cycleRx);
    if(cm)sourceCycle=cycle(cm[1]);if(dm&&!date)date=dm[3]+'-'+dm[2]+'-'+dm[1];if(im&&!date)date=im[1]+'-'+im[2]+'-'+im[3];
-   if(/^(?:utilitarios?|vans?|vuc(?:s)?|passeio|veiculos? de passeio|motos?|utilitario tks|van tks|van frota|vuc hr|vuc pp)$/.test(n)){modal=line;continue}
+   if(/^(?:utilitarios?|vans?|vuc(?:s)?|passeio|veiculos? de passeio|motos?|utilitario tks|van tks|van frota|vuc hr|vuc pp)$/.test(n)){modal=line;pending=null;continue}
    // Discover headers by meaning, not absolute position. Repeated headers may appear anywhere.
    const identified=cells.map(c=>({type:classify(c.str),x:c.x})).filter(c=>c.type);
    const unique=new Map();for(const item of identified)if(!unique.has(item.type))unique.set(item.type,item);
@@ -259,7 +259,31 @@ function parseScalePages(pages,regions){
     header=[...unique.values()].sort((a,b)=>a.x-b.x);
     continue;
    }
-   if(!header)continue;
+   // Headerless scales: one route per line or route/name followed by destination.
+   // Preserve the dedicated tabular reader when a real header is present.
+   if(!header){
+    const plain=line.replace(/^[^\p{L}\p{N}]+/u,'').replace(/\*+/g,'').trim();
+    const heading=k(plain).replace(/\s*[-–—·:]\s*\d+.*$/,'').replace(/\s*\(\d+\)\s*$/,'').trim();
+    if(/^(?:utilitarios?(?: frota| tks)?|vans?|vuc(?:s)?|passeio|veiculos? de passeio|motos?)$/.test(heading)){modal=plain;pending=null;continue}
+    const m=plain.match(/^((?:(?:CPM|AM1?|PM1?|SD1?)[_-])?[A-Z]{1,4}\d{1,4}[A-Z]?(?:[_-](?:CPM|AM1?|PM1?|SD1?))?)\s*(?:[-–—:]\s*|\s+)(.+)$/i);
+    if(m){
+     const codeMatch=m[1].match(codeRx);
+     if(!codeMatch)continue;
+     const parts=m[2].split(/\s+[-–—]\s+|\s*[|]\s*/).map(x=>x.trim()).filter(Boolean);
+     const c=codeMatch[2].toUpperCase(),cy=cycle(codeMatch[1]||codeMatch[3]||sourceCycle||'');
+     const row={code:c,originalCode:'',sourceCycle:cy,regionIds:[],regionText:'',unknownRegions:[],modal,driverName:'',wave:'',vaga:'',plate:'',neighborhoodText:'',notes:'',documentStatus:'',source:line,page:pi+1};
+     if(parts.length>=2){
+      const first=scaleRegions(parts[0],regions),last=scaleRegions(parts.slice(1).join(' - '),regions);
+      if(!first.regionIds.length&&last.regionIds.length){row.driverName=parts[0];row.regionText=parts.slice(1).join(' - ')}
+      else{row.regionText=parts[0];row.driverName=parts.slice(1).join(' - ')}
+     }else row.driverName=parts[0]||'';
+     rows.push(row);pending=row;continue;
+    }
+    if(pending&&!pending.regionText&&plain&&/\p{L}/u.test(plain)&&!dm&&!im&&!cm&&!/^(?:pagina|escala|expedicao|decargo|total|rota|motorista)\b/i.test(k(plain))){
+     pending.regionText=plain;pending.source+=' / '+line;pending=null;
+    }
+    continue;
+   }
    // Associate text with the closest header start; boundaries are halfway between columns.
    const val={};for(const c of cells){
     let best=0,distance=Infinity;
@@ -282,6 +306,7 @@ function parseScalePages(pages,regions){
    rows.push({code:c,originalCode:'',sourceCycle:cy,regionIds:mapped.regionIds,regionText:val.region||'',unknownRegions:mapped.unknown,modal:val.modal||modal,driverName:val.driver||'',wave:val.wave||'',vaga:val.vaga||'',plate:val.plate||'',neighborhoodText:val.neighborhood||'',notes:val.notes||'',documentStatus,source:line,page:pi+1});
   }
  }
+ for(const row of rows){if(!row.regionIds.length&&row.regionText){const mapped=scaleRegions(row.regionText,regions);row.regionIds=mapped.regionIds;row.unknownRegions=mapped.unknown;if(mapped.unknown.length&&!warnings.some(w=>w.startsWith(row.code+': região')))warnings.push(row.code+': região não reconhecida: '+mapped.unknown.join(', '));}if(!row.regionText&&!warnings.some(w=>w.includes('rota '+row.code+': destino')))warnings.push('Rota '+row.code+': destino não identificado.');}
  return {rows,layout:'escala',date,warnings};
 }
 function auditChanges(before,after){
