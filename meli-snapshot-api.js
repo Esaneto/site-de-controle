@@ -3,9 +3,11 @@ const crypto=require('node:crypto');
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
 const n=v=>Number.isSafeInteger(v)&&v>=0&&v<=100000?v:null;
 const label=(v,max=100)=>typeof v==='string'?v.slice(0,max).replace(/[\u0000-\u001f\u007f]/g,''):null;
+// Display only plausible epoch timestamps; do not infer departure or completed time.
+const observedMovement=v=>Number.isSafeInteger(v)&&v>=1577836800?((v<100000000000?v*1000:v)<=Date.now()+86400000?new Date(v<100000000000?v*1000:v).toISOString():null):null;
 function normalize(r,scope){
  if(!r||r.facilityId!==scope.facility_id||r.carrierId!==scope.carrier_id||!id(r.id)||!id(r.driverId))return null;
- return {id:r.id,driverId:r.driverId,driverName:label(r.driverName),cluster:label(r.cluster,50),cycle:label(r.cycle,50),status:label(r.status,80),substatus:label(r.substatus,80),total:n(r.total),delivered:n(r.delivered),notDelivered:n(r.notDelivered),pending:n(r.pending),delayed:r.delayed===true,inactive:r.inactive===true,firstBeepDelayed:r.firstBeepDelayed===true};
+ return {id:r.id,driverId:r.driverId,driverName:label(r.driverName),cluster:label(r.cluster,50),cycle:label(r.cycle,50),status:label(r.status,80),substatus:label(r.substatus,80),total:n(r.total),delivered:n(r.delivered),notDelivered:n(r.notDelivered),pending:n(r.pending),delayed:r.delayed===true,inactive:r.inactive===true,firstBeepDelayed:r.firstBeepDelayed===true,firstMovementAt:observedMovement(r.dateFirstMovement)};
 }
 function install({app,express,pool,auth,adminOnly}){
  let ready;
