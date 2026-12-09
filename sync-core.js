@@ -244,7 +244,7 @@ function parseScalePages(pages,regions){
  ['neighborhood',/^(?:bairro(?:s)?|localidades|distritos)$/],
  ['notes',/^(?:observacao|observacoes|obs|comentario|comentarios)$/]
  ];
- const classify=s=>types.find(([,rx])=>rx.test(k(s)))?.[0]||'';
+ const classify=s=>{const label=k(s).trim();if(/^(?:cidade(?:s)?|regiao(?:es)?|destino(?:s)?|municipio(?:s)?|localidade(?:s)?)(?:\s*[/|–—-]\s*|\s+e\s+|\s+)(?:cidade(?:s)?|regiao(?:es)?|destino(?:s)?|municipio(?:s)?|localidade(?:s)?)$/.test(label))return 'region';return types.find(([,rx])=>rx.test(label))?.[0]||'';};
  for(let pi=0;pi<pages.length;pi++){
   const p=pages[pi],lines=[],width=Number(p.width)||1;
   for(const i of (p.items||[]).filter(i=>i.transform&&clean(i.str)).map(i=>({str:clean(i.str),x:i.transform[4]/width,y:i.transform[5]})).sort((a,b)=>b.y-a.y||a.x-b.x)){let l=lines.find(l=>Math.abs(l.y-i.y)<2);if(!l){l={y:i.y,items:[]};lines.push(l)}l.items.push(i)}
