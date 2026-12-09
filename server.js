@@ -85,6 +85,7 @@ app.post('/api/parse-plan',auth,limitPdf,express.raw({type:'application/pdf',lim
   try{const parsed=JSON.parse(stdout);if((!Array.isArray(parsed.rows)||!parsed.rows.length)&&!parsed.pages?.length)return res.status(422).json({error:'Nenhuma rota reconhecida no PDF.'});res.json(parsed)}catch{return res.status(422).json({error:'Falha na leitura do PDF.'})}
  });child.stdin.on('error',()=>{});child.stdin.end(req.body);
 });
+require('./meli-snapshot-api').install({app,express,pool,auth,adminOnly});
 app.use('/api',(req,res)=>res.status(404).json({error:'Recurso não encontrado.'}));
 app.use(express.static(path.join(__dirname,'public'),{index:'index.html',setHeaders(res,p){if(p.endsWith('index.html')||p.endsWith('sw.js')||p.endsWith('.webmanifest'))res.set('Cache-Control','no-cache')}}));
 app.use((err,req,res,next)=>{res.status(err.type==='entity.too.large'?413:400).json({error:'Solicitação inválida ou muito grande.'})});
