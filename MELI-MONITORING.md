@@ -1,15 +1,11 @@
-# MELI monitoring — staged foundation
+# Decargo Sync v0.2 — authorized read-only monitoring
 
-Not connected to MELI or deployed. The module accepts internal normalized events only, not actual MELI payloads. No secrets, credentials or real driver data belong in this public repository.
+Source: schema-only report supplied by operator from normal panel responses. Exact status/substatus values and scan event semantics are not yet verified.
 
-## Required provider access
-Request read-only authorized access for Decargo's assigned station and drivers: unique route/driver identifiers, arrival scan, dock scan, departure scan, delivery outcomes, totals, timestamps, closure and optionally ETA/location. Confirm scope, event schemas, auth, webhook signatures or polling rate limits, retention and costs. Public shipment/RTT documentation does not establish access to these internal scans.
-
-## Next implementation
-1. Verify authorized sample events (redacted), identity mapping and event semantics, including failure retries and returns.
-2. Implement authenticated provider adapter, persistent unique event IDs and route bindings, and transactional ingestion. Store minimal operational data, not buyer addresses. Keep access credentials server-side. Reject ambiguous matches; do not alter manual status on outage or unverified events.
-3. Expose authenticated monitoring projection via existing sync/API; show last source update and stale/unknown state. Compare with manual operation before enabling automatic status changes and driver release.
-4. Prefer official webhook delivery with reconciliation; otherwise authorized polling within rate limits. Free Render sleeps after inactivity; continuous polling is not guaranteed. Do not add paid infrastructure without approval.
-
-## Tests
-Run `npm test` or `node --test tests/meli-monitoring.test.js`. Test payloads are synthetic only. No production data or integration is claimed.
+- Extension observes normal get-routes-list responses, never issues MELI calls, and sends only a narrow allowlist of route data after explicit pairing and scope selection. No MELI cookies or tokens; no buyer addresses, contact info, or raw responses.
+- Administrator can create/revoke one write-only connector key. Key hash and facility/carrier scope are stored server-side. Only the existing authenticated Decargo users can read the monitor. Rotating/revoking clears snapshots.
+- Route observations are kept separately from operational state, displayed for 24 hours, and marked stale after 3 minutes. Cleanup occurs on receipt of new observations or revocation. Pagination coverage depends on pages actually observed.
+- Status/substatus are displayed as provided; no automatic operational status changes or driver release. A plausible epoch first-movement timestamp may be shown, not interpreted as departure.
+- In production, pair through Minha conta > Monitoramento MELI > Parear extensão. Select only your authorized facility and carrier in the extension and issue matching key; never share it in chat. Chrome must remain open and authenticated, with monitoring page receiving responses. Render free may sleep or have limits; no SLA.
+- Next: validate status enums and actual arrival/dock/departure events and route identities, coverage and timing. Only then enable automatic operational transitions.
+- Tests: npm test includes normalized event and snapshot allowlist/auth tests. No actual MELI responses or production DB needed for these unit tests.
