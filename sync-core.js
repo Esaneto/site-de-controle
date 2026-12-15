@@ -54,7 +54,7 @@
 }
  function rowsFromTextItems(items){const ordered=items.filter(x=>x.str&&x.transform).sort((a,b)=>b.transform[5]-a.transform[5]||a.transform[4]-b.transform[4]),rows=[];for(const x of ordered){let r=rows.find(r=>Math.abs(r.y-x.transform[5])<2.6);if(!r){r={y:x.transform[5],items:[]};rows.push(r)}r.items.push(x)}return rows.map(r=>{r.items.sort((a,b)=>a.transform[4]-b.transform[4]);let last=null,txt='';for(const x of r.items){if(!String(x.str).trim())continue;txt+=(last&&x.transform[4]-(last.transform[4]+last.width)>12?' | ':last?' ':'')+x.str;last=x}return txt}).filter(x=>x.trim())}
 function parseDecargoPages(pages,regions){
- const known=new Set(regions.map(r=>r.id)),result=[],warnings=[],layouts=new Set();let detectedDate='',expected=0;const pageCounts=[];
+ const known=new Set(regions.map(r=>r.id)),result=[],warnings=[],layouts=new Set(),plateLayouts=new Set();let detectedDate='',expected=0;const pageCounts=[];
  const shifts='CPM|AM1|PM1|SD1|AM|PM|SD';
  const oldRx=new RegExp('^('+shifts+')[_-]([A-Z]{1,4}\\d{1,4}[A-Z]?)$','i'),newRx=new RegExp('^([A-Z]{1,4}\\d{1,4}[A-Z]?)[_-]('+shifts+')$','i');
  const cycle=s=>({AM:'AM1',PM:'PM1',SD:'SD1'}[s.toUpperCase()]||s.toUpperCase());
@@ -91,7 +91,14 @@ function parseDecargoPages(pages,regions){
     if(more&&!(field==='modal'&&/^modal$/i.test(more)))result[result.length-1][field]=clean((result[result.length-1][field]||'')+' '+more);
    }
   }
-  layouts.add(official?'oficial':'planejamento');
+  const layout=official?'oficial':'planejamento',plateBand=x=>x.x>=.699&&x.x<.758;
+  const plateHeader=x=>/^PLACA(?:D[OE]VE[IÍ]CULO)?$/.test(compact(x.str));
+  // Official dashboards put stops/occupancy in the legacy plate band.
+  // Only a real plate heading establishes that column; a valid legacy plan
+  // plate can still be recovered from older exports without a text heading.
+  if(items.some(x=>x.y>rows[0].y&&plateBand(x)&&plateHeader(x)))plateLayouts.add(layout);
+  const explicitPlate=plateLayouts.has(layout);
+  layouts.add(layout);
   const cb=official?[.215,.284]:[.533,.568],mb=official?[.285,.391]:[.359,.440];
   for(let i=0;i<rows.length;i++){
    const r=rows[i],above=i?(rows[i-1].y+r.y)/2:r.y+14,below=i+1<rows.length?(r.y+rows[i+1].y)/2:r.y-14;
@@ -106,9 +113,9 @@ function parseDecargoPages(pages,regions){
    const cityText=official?'':clean(items.filter(x=>x.x>=.12&&x.x<.215&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')).replace(/[\u0000-\u001f]/g,'');
    const neighborhoodText=official?'':clean(items.filter(x=>x.x>=.215&&x.x<.359&&inBand(x)).sort(sorted).map(x=>x.str).join(' '));
    // Plate occupies a separate column. Wrapped SDD plates must be joined before matching driver records.
-   const plateRaw=items.filter(x=>x.x>=.699&&x.x<.758&&inBand(x)&&Math.abs(x.y-r.y)<=14).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join('').replace(/\s+/g,'').toUpperCase().replace(/^SDD[-\s]*/,'');
+   const plateRaw=official&&!explicitPlate?'':items.filter(x=>plateBand(x)&&!plateHeader(x)&&inBand(x)&&Math.abs(x.y-r.y)<=14).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join('').replace(/\s+/g,'').toUpperCase().replace(/^SDD[-\s]*/,'');
    const plate=/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plateRaw)?plateRaw:'';
-   if(plateRaw&&plateRaw!=='-'&&plateRaw!=='—'&&!plate)warnings.push(r.code+': placa ilegível ('+plateRaw.slice(0,20)+').');
+   if(explicitPlate&&plateRaw&&plateRaw!=='-'&&plateRaw!=='—'&&!plate)warnings.push(r.code+': placa ilegível ('+plateRaw.slice(0,20)+').');
    const externalId=clean(items.filter(x=>x.x>=.755&&x.x<.85&&inBand(x)).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join(' ')).match(/\bID\s*(\d+)\b/i)?.[1]||'';
    const driverName=official?'':clean(items.filter(x=>x.x>=.755&&x.x<.85&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')).replace(/\bID\s*\d+\b/gi,'').replace(/^(?:[-—]+|não informado|sem motorista)$/i,'').trim();
    result.push({...r,regionIds,modal,driverName,plate,externalDriverId:externalId,cityText,neighborhoodText,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
