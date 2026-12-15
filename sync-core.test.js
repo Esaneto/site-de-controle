@@ -81,3 +81,19 @@ test('leitores gratuitos combinam campos faltantes e avisam divergências sem cr
  assert.equal(result.rows.length,1);
  assert.equal(result.rows[0].plate,'ABC1D23');
 });
+
+test('espaços entre glifos e traços de vazio não geram conflitos no planejamento',()=>{
+ const row={code:'A1',sourceCycle:'PM1',modal:'Van',regionIds:['g18'],plate:'ABC1D23'};
+ const local={layout:'planejamento',rows:[{...row,cityText:'M a c a e ( 7 9 )',neighborhoodText:'-'}]};
+ const server={layout:'planejamento',rows:[{...row,cityText:'Macaé(79)',neighborhoodText:'—'}]};
+ const merged=C.comparePlanReaders(local,server);
+ assert.equal(merged.rows[0].cityText,'Macaé(79)');
+ assert.equal(merged.rows[0].neighborhoodText,'');
+ assert.deepEqual(merged.warnings,[]);
+ for(const cityText of ['Macaé(78)','Macaé(79), Quissamã(1)','Maca(79)']){
+  const different=C.comparePlanReaders(local,{...server,rows:[{...server.rows[0],cityText}]});
+  assert.ok(different.warnings.some(x=>x.includes('A1: conferir cidade')),cityText);
+ }
+ const f=C.comparePlanReaders(local,{...server,rows:[{...server.rows[0],plate:'XYZ1A23'}]});
+ assert.ok(f.warnings.some(x=>x.includes('A1: conferir placa')));
+});
