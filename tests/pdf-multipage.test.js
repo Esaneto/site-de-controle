@@ -62,3 +62,35 @@ test('count mismatch is reported, not silently accepted',()=>{
  assert.equal(data.expectedCount,36);
  assert.ok(data.warnings.some(x=>/36 rotas.*1/.test(x)));
 });
+
+
+function officialPlatePage({heading='', values=[]}={}){
+ const items=[];
+ const add=(str,x,y)=>items.push({str,transform:[1,0,0,1,w*x,h-y]});
+ if(heading)add(heading,.715,78);
+ values.forEach((value,i)=>{
+  const y=100+i*30;
+  add('CPM_A'+(i+1),.064,y);
+  add('B'+(i+1)+'_CPM',.16,y);
+  add('18',.243,y);
+  add('VUC',.31,y);
+  if(value)add(value,.718,y);
+ });
+ return {width:w,height:h,items};
+}
+test('an official PDF without a plate header ignores occupancy and stop cells',()=>{
+ const input=officialPlatePage({heading:'OCUPAÇÃO/PARADAS',values:['39,82','51','ABC1D23']});
+ const result=Core.parseDecargoPages([input],regions);
+ assert.equal(result.layout,'oficial');
+ assert.deepEqual(result.rows.map(r=>r.code),['B1','B2','B3']);
+ assert.deepEqual(result.rows.map(r=>r.plate),['','','']);
+ assert.ok(!result.warnings.some(w=>/placa/i.test(w)),result.warnings.join('; '));
+});
+test('explicit plate header preserves valid values and invalid-value warnings',()=>{
+ const first=officialPlatePage({heading:'Placa do veículo',values:['ABC1D23','XX?']});
+ const second=officialPlatePage({values:['DEF4G56']});
+ const result=Core.parseDecargoPages([first,second],regions);
+ assert.deepEqual(result.rows.map(r=>r.plate),['ABC1D23','','DEF4G56']);
+ assert.ok(result.warnings.some(w=>/B2: placa ilegível/.test(w)));
+ assert.equal(result.warnings.filter(w=>/placa/i.test(w)).length,1);
+});

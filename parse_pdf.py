@@ -4,6 +4,7 @@ import fitz
 CYCLES = 'CPM|AM1|PM1|SD1|AM|PM|SD'
 OLD = re.compile(rf'^({CYCLES})[_-]([A-Z]{{1,4}}\d{{1,4}}[A-Z]?)$', re.I)
 NEW = re.compile(rf'^([A-Z]{{1,4}}\d{{1,4}}[A-Z]?)[_-]({CYCLES})$', re.I)
+PLATE_HEADER = re.compile(r'^PLACA(?:D[OE]VE[IÍ]CULO)?$')
 
 def clean(s):
     return unicodedata.normalize('NFC', ' '.join(s.replace('\x00','').split()))
@@ -19,6 +20,7 @@ def parse(data):
     date = ''
     expected = 0
     page_counts = []
+    plate_layouts = set()
     with fitz.open(stream=data, filetype='pdf') as doc:
         if doc.needs_pass: raise ValueError('PDF protegido por senha.')
         if len(doc)>120: raise ValueError('PDF acima de 120 páginas.')
@@ -38,7 +40,8 @@ def parse(data):
                 if original: warnings.append(f'Página {page.number+1}: rotas sem correspondência de códigos.')
                 continue
             official=sum(x>.13 for x,y,m in newer)>len(newer)/2
-            layouts.add('oficial' if official else 'planejamento')
+            layout = 'oficial' if official else 'planejamento'
+            layouts.add(layout)
             cb=(.215,.284) if official else (.533,.568)
             mb=(.285,.391) if official else (.359,.440)
             pairs=[]
@@ -49,6 +52,11 @@ def parse(data):
                 else: warnings.append(f'Página {page.number+1}: rota {o[2]} sem correspondência.')
             pairs.sort(key=lambda a:a[0])
             page_counts.append(len(pairs))
+            # This band can contain stop counts/occupancy in an official
+            # dashboard. An explicit header distinguishes it from a plate column.
+            if pairs and any(.699<=x<.758 and sy<pairs[0][0] and PLATE_HEADER.fullmatch(compact(t)) for x,sy,t in spans):
+                plate_layouts.add(layout)
+            explicit_plate = layout in plate_layouts
             # The printed table may split one row at a page boundary. Continue the
             # preceding row instead of creating a phantom route or dropping its text.
             if page.number>0 and rows and rows[-1]['page']==page.number and pairs:
@@ -72,12 +80,12 @@ def parse(data):
                 code=n[1].upper(); orig=o[2].upper(); cyc=cycle(o[1])
                 if not nums or any(not 1<=v<=18 for v in nums): warnings.append(f'{code}: cluster não reconhecido.')
                 if not modal: warnings.append(f'{code}: veículo não reconhecido.')
-                plateparts=[(sy,x,t) for x,sy,t in spans if .699<=x<.758 and top<=sy<bottom and abs(sy-y)<=14]
+                plateparts=[] if official and not explicit_plate else [(sy,x,t) for x,sy,t in spans if .699<=x<.758 and not PLATE_HEADER.fullmatch(compact(t)) and top<=sy<bottom and abs(sy-y)<=14]
                 plateparts.sort(key=lambda v:(round(v[0]/3),v[1]))
                 plate=compact(''.join(t for sy,x,t in plateparts))
                 if plate.startswith('SDD-'): plate=plate[4:]
                 if not re.fullmatch(r'[A-Z]{3}[0-9][A-Z0-9][0-9]{2}',plate):
-                    if plate not in ('','-','—'): warnings.append(f'{code}: placa não reconhecida: {plate[:25]}.')
+                    if explicit_plate and plate not in ('','-','—'): warnings.append(f'{code}: placa não reconhecida: {plate[:25]}.')
                     plate=''
                 driver = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .755<=x<.85 and top<=sy<bottom))
                 external_id_match=re.search(r'\bID\s*(\d+)\b',driver,re.I)
