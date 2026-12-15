@@ -387,7 +387,36 @@ function finalizeRosterPending(){
  }
 }
 function save(){finalizeRosterPending();persist();render()};function toast(m){$('toast').textContent=m;$('toast').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),3300)}
-function show(title,body){$('dialog').innerHTML=`<div class="dialogshade" onclick="if(event.target===this)closeSheet()"><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2><button class="ghost" onclick="closeSheet()" aria-label="Fechar">✕</button></div><div class="sheet-content">${body}</div></section></div>`}function closeSheet(){$('dialog').innerHTML='';routeDraft=null}function error(msg){let e=$('err');if(e)e.textContent=msg;else toast(msg)}function field(id,label,value='',type='text',placeholder=''){return `<label for="${id}">${esc(label)}</label><input id="${id}" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}">`}function options(arr,val,blank=''){return (blank?`<option value="">${esc(blank)}</option>`:'')+arr.map(x=>`<option value="${esc(x.id)}" ${x.id===val?'selected':''}>${esc(x.name)}</option>`).join('')}function val(id){return $(id)?.value.trim()||''}function event(r,kind,detail=''){(r.events??=[]).push({at:now(),kind,detail});r.updatedAt=now()}
+let sheetOpener=null;
+function show(title,body){
+ const area=$('dialog');
+ if(!area.firstElementChild)sheetOpener=document.activeElement;
+ area.innerHTML=`<div class="dialogshade" onclick="if(event.target===this)closeSheet()"><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title" tabindex="-1">${esc(title)}</h2><button class="ghost" onclick="closeSheet()" aria-label="Fechar">✕</button></div><div class="sheet-content">${body}</div></section></div>`;
+ area.querySelector('#sheet-title')?.focus({preventScroll:true});
+}
+function closeSheet(){
+ const area=$('dialog'),hadSheet=!!area.firstElementChild,opener=sheetOpener;
+ area.innerHTML='';routeDraft=null;sheetOpener=null;
+ if(hadSheet)requestAnimationFrame(()=>{
+  if(!area.firstElementChild&&document.activeElement===document.body){
+   (opener?.isConnected&&opener!==document.body?opener:$('main'))?.focus({preventScroll:true});
+  }
+ });
+}
+document.addEventListener('keydown',event=>{
+ const sheet=$('dialog')?.querySelector('[role="dialog"]');
+ if(!sheet||event.defaultPrevented)return;
+ if(event.key==='Escape'&&!event.isComposing){event.preventDefault();closeSheet();return;}
+ if(event.key!=='Tab')return;
+ const controls=[...sheet.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex]')]
+  .filter(el=>el.tabIndex>=0&&!el.matches(':disabled,[aria-disabled="true"]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible');
+ if(!controls.length){event.preventDefault();sheet.querySelector('#sheet-title')?.focus();return;}
+ const first=controls[0],last=controls.at(-1),current=document.activeElement;
+ if(!controls.includes(current)||(event.shiftKey?current===first:current===last)){
+  event.preventDefault();(event.shiftKey?last:first).focus();
+ }
+});
+function error(msg){let e=$('err');if(e)e.textContent=msg;else toast(msg)}function field(id,label,value='',type='text',placeholder=''){return `<label for="${id}">${esc(label)}</label><input id="${id}" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}">`}function options(arr,val,blank=''){return (blank?`<option value="">${esc(blank)}</option>`:'')+arr.map(x=>`<option value="${esc(x.id)}" ${x.id===val?'selected':''}>${esc(x.name)}</option>`).join('')}function val(id){return $(id)?.value.trim()||''}function event(r,kind,detail=''){(r.events??=[]).push({at:now(),kind,detail});r.updatedAt=now()}
 function current(){return db.routes.filter(r=>r.date===date&&r.shiftId===shift&&r.status!=='cancelled')}function restoreOperationShift(){let saved='';try{saved=localStorage.getItem(KEY+'.operationShift')||''}catch{}return db.shifts.find(s=>s.id===saved&&!s.inactive)?.id||db.shifts.find(s=>!s.inactive)?.id||''}function uiIcon(k){const paths={op:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 8h10M7 12h10M7 16h6"/>',drivers:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 6a3 3 0 0 1 0 6M17 15a5 5 0 0 1 4 5"/>',history:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',settings:'<path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="1.3"/>'};return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'+(paths[k]||'')+'</svg>'}
 function render(){const scrollYBefore=window.scrollY, mainScrollBefore=$('main')?.scrollTop||0;try{if(db.shifts.some(s=>s.id===shift&&!s.inactive))localStorage.setItem(KEY+'.operationShift',shift)}catch{}const pi=db.shifts.findIndex(s=>s.id==='pm1'),si=db.shifts.findIndex(s=>s.id==='sd1');if(pi>si&&si>=0){[db.shifts[pi],db.shifts[si]]=[db.shifts[si],db.shifts[pi]]}document.body.classList.toggle('dark',db.settings.theme==='dark');$('brand').textContent=db.settings.title||'DECARGO EXPRESS';$('nav').innerHTML=[['op','Operação'],['drivers','Motoristas'],['history','Histórico'],['settings','Ajustes']].map(([k,n])=>`<button class="${tab===k?'on':''}" aria-current="${tab===k?'page':'false'}" onclick="switchTab('${k}')"><span class="nav-icon">${uiIcon(k)}</span><span>${n}</span></button>`).join('');$('main').innerHTML=(storageError?'<div class="notice warning">Armazenamento indisponível. Exporte seus dados antes de fechar.</div>':'')+({op:renderOp,drivers:renderDrivers,history:renderHistory,settings:renderSettings}[tab]());window.scrollTo({top:scrollYBefore,behavior:'instant'});if($('main'))$('main').scrollTop=mainScrollBefore;}function switchTab(t){closeSheet();tab=t;settingSection='';render()}function setDate(d){if(d){date=d;if(tab==='settings'&&settingSection==='helpers')helperPaymentDate=d;quickQuery='';quickTarget=null;filter='all';search='';render()}}function moveOperationDate(delta){const d=new Date(date+"T12:00:00");d.setDate(d.getDate()+delta);setDate(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"))}
 function setShift(s){shift=s;filter='all';search='';quickQuery='';quickTarget=null;render()}function setFilter(f){filter=filter===f?'all':f;render()}function liveSearch(id,key){let x=$(id),v=x.value,pos=x.selectionStart;if(key==='search')search=v;else driverSearch=v;render();x=$(id);x.focus();x.setSelectionRange(pos,pos)}function dateControl(){return `<input lang="pt-BR" aria-label="Data da operação" class="date" type="date" value="${esc(date)}" onchange="setDate(this.value)">`}
