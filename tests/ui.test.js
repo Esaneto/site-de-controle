@@ -252,8 +252,7 @@ test('conferência de PDF mantém fila prioritária, permite resolver e reabrir 
  assert.match(v2,/function togglePlanReview\(id\)/);
  assert.match(v2,/function focusPlanReview\(i\)/);
  assert.match(v2,/Number\(review\.has\(a\.id\)\)-Number\(review\.has\(b\.id\)\)/);
- assert.match(v2,/const state=x=>x\.issues\.some\(t=>!done\.has\(t\.id\)\)\?0:x\.issues\.length\?2:1/);
- assert.match(v2,/Pendências primeiro\. Ao conferir, o item vai para o fim da fila/);
+ assert.match(v2,/order\.sort\(\(a,b\)=>Number\(!!b\.n\)-Number\(!!a\.n\)\|\|a\.i-b\.i\)/);
  assert.match(v2,/Reabrir/);
  assert.match(v2,/Marca[r]? conferido/);
  assert.match(v2,/planContext\.reviewDone=new Set\(\)/);
@@ -341,4 +340,39 @@ test('planejamento com todas rotas já existentes não grava nada',()=>{
  const {ctx,trace,base}=planningImportHarness({rows:[{include:true,code:'A1',newCode:'A1',regions:'Campos',modal:'Van'}]});
  assert.deepEqual(ctx.db.routes,[base]);assert.equal(trace.persist,0);assert.equal(trace.confirms.length,0);
  assert.match(trace.errors[0],/1 rota\(s\) existente\(s\) preservada\(s\)/);
+});
+
+test('prévia compacta mantém revisão única, edições por rota e bloqueio estrutural visível',()=>{
+ const start=v2.indexOf('function planCount('),end=v2.indexOf('function pullPlan()',start);
+ const row=(code,regions)=>({code,regions,originalCode:code,modal:'Van',plate:'',include:true});
+ const rows=[row('A1','Campos'),row('B2',''),row('C3','Macaé')];
+ const ctx={db:{routes:[],shifts:[{id:'pm',name:'PM1'}]},sh:()=>({name:'PM1'}),
+  planContext:{parsed:{rows:rows.map(r=>({...r,sourceCycle:'PM1'})),warnings:['Rota B2: destino indefinido']},shift:'pm',date:'2026-12-15'},
+  planRows:rows,document:{querySelectorAll:()=>[]},existingPlanningRoute:r=>r.code==='A1',
+  hasScaleDrivers:()=>false,planPlateMatches:()=>[],norm:s=>String(s||'').toLowerCase(),
+  esc:s=>String(s??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;'),
+  planPdfAssessment:()=>ctx.assessed,field:(id,label,value)=>'<input id="'+id+'" value="'+ctx.esc(value)+'">',
+  show:(title,body,footer)=>ctx.output={title,body,footer},
+  assessed:{expected:3,pageCount:2,pageCounts:[2,1],complete:true,discrepancies:[]}
+ };
+ vm.createContext(ctx);
+ vm.runInContext(v2.slice(start,end),ctx);
+ vm.runInContext('renderPlan()',ctx);
+ const a=ctx.output;
+ assert.equal(a.title,'Prévia do PDF');
+ assert.match(a.body,/<h3>3 rotas<\/h3>/);
+ assert.match(a.body,/<summary>2 pontos a conferir<\/summary>/);
+ assert.match(a.body,/<summary>Detalhes e opções do PDF<\/summary>/);
+ assert.match(a.body,/Por padrão, as rotas já cadastradas são preservadas/);
+ assert.match(a.body,/id="planRow1" data-plan-index="1" ><summary>/);
+ assert.ok(a.body.indexOf('id="planRow1"')<a.body.indexOf('id="planRow0"'));
+ assert.match(a.body,/id="pc1"/);
+ assert.doesNotMatch(a.body,/onclick="confirmPlan\(\)"/);
+ assert.equal((a.footer.match(/onclick="confirmPlan\(\)"/g)||[]).length,1);
+ ctx.assessed={...ctx.assessed,complete:false,discrepancies:['Quantidade esperada: 4']};
+ vm.runInContext('renderPlan()',ctx);
+ const b=ctx.output;
+ assert.equal(b.footer,'');
+ assert.match(b.body,/role="alert"><strong>Importação bloqueada/);
+ assert.equal((b.body.match(/Quantidade esperada: 4/g)||[]).length,1);
 });

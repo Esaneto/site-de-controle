@@ -389,10 +389,10 @@ function finalizeRosterPending(){
 }
 function save(){finalizeRosterPending();persist();render()};function toast(m){$('toast').textContent=m;$('toast').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),3300)}
 let sheetOpener=null;
-function show(title,body){
+function show(title,body,footer=''){
  const area=$('dialog');
  if(!area.firstElementChild)sheetOpener=document.activeElement;
- area.innerHTML=`<div class="dialogshade" onclick="if(event.target===this)closeSheet()"><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title" tabindex="-1">${esc(title)}</h2><button class="ghost" onclick="closeSheet()" aria-label="Fechar">✕</button></div><div class="sheet-content">${body}</div></section></div>`;
+ area.innerHTML=`<div class="dialogshade" onclick="if(event.target===this)closeSheet()"><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title" tabindex="-1">${esc(title)}</h2><button class="ghost" onclick="closeSheet()" aria-label="Fechar">✕</button></div><div class="sheet-content">${body}</div>${footer?'<div class="sheet-footer">'+footer+'</div>':''}</section></div>`;
  area.querySelector('#sheet-title')?.focus({preventScroll:true});
 }
 function closeSheet(){
