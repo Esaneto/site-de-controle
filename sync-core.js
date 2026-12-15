@@ -88,7 +88,8 @@ function parseDecargoPages(pages,regions){
    const continuation=items.filter(x=>x.y>firstY+14&&x.y<firstY+33);
    for(const [field,lo,hi] of [['cityText',.12,.215],['neighborhoodText',.215,.359],['modal',.359,.440]]){
     const more=clean(continuation.filter(x=>x.x>=lo&&x.x<hi).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join(' '));
-    if(more&&!(field==='modal'&&/^modal$/i.test(more)))result[result.length-1][field]=clean((result[result.length-1][field]||'')+' '+more);
+    const headings={cityText:/^(?:cidade|cidade\s*\/\s*regi[aã]o)$/i,neighborhoodText:/^bairros?$/i,modal:/^(?:modal|ve[ií]culo)$/i};
+    if(more&&!headings[field].test(more))result[result.length-1][field]=clean((result[result.length-1][field]||'')+' '+more);
    }
   }
   const layout=official?'oficial':'planejamento',plateBand=x=>x.x>=.699&&x.x<.758;
@@ -156,8 +157,19 @@ function comparePlanReaders(primary,secondary){
  for(const row of out.rows){
   const same=index.get(identity(row));if(!same)continue;
   for(const field of ['cityText','neighborhoodText','modal','plate','driverName']){
-   const lhs=clean(row[field]),rhs=clean(same[field]);
+   const locality=field==='cityText'||field==='neighborhoodText';
+   const localityKey=s=>/^[-–—]+$/.test(s)?'':s;
+   const fieldKey=s=>locality?localityKey(clean(s)):clean(s);
+   const lhs=fieldKey(row[field]),rhs=fieldKey(same[field]);
    if(!lhs&&rhs){row[field]=same[field];continue}
+   if(locality&&!lhs&&!rhs){row[field]='';continue}
+   if(locality&&lhs&&rhs&&lhs!==rhs&&lhs.replace(/\s/g,'')===rhs.replace(/\s/g,'')){
+    // PDF.js may emit words as separate glyphs. Keep the readable spelling
+    // only when all non-space characters match, never hide a different locality.
+    const fragments=s=>(s.match(/(?:^|[^A-Z0-9])(?:[A-Z0-9] +){2,}[A-Z0-9](?=$|[^A-Z0-9])/g)||[]).length;
+    if(fragments(lhs)>fragments(rhs))row[field]=same[field];
+    if(fragments(lhs)||fragments(rhs))continue;
+   }
    if(lhs&&rhs&&lhs!==rhs){
     mismatched++;
     if(individualWarnings<12){warn('Rota '+row.code+': conferir '+fieldNames[field]+' (leituras diferentes).');individualWarnings++}
