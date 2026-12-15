@@ -205,11 +205,11 @@ async function readPlanPDF(f){
  else if(!cycles.includes(String(sh(planContext.shift)?.name||planContext.shift).toUpperCase())&&match)planContext.shift=match.id;
  loadParsedPlan();
 }
-function loadParsedPlan(){
+function loadParsedPlan(preserveOpen=true){
  const p=planContext.parsed,cycle=String(sh(planContext.shift)?.name||planContext.shift).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1');
  planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:x.code||x.originalCode,originalCode:x.originalCode||'',newCode:x.code||x.originalCode,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',wave:x.wave||'',vaga:x.vaga||'',plate:x.plate||'',externalDriverId:x.externalDriverId||'',page:x.page||0,notes:x.notes||'',clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
  if(hasScaleDrivers())prepareScaleMatches();
- renderPlan();
+ renderPlan(preserveOpen);
 }
 function prepareScaleMatches(){
  const ctx={date:planContext.date,shiftId:planContext.shift},claims=new Map();
@@ -222,7 +222,7 @@ function prepareScaleMatches(){
  }
  for(const [id,rows] of claims){if(rows.length<2)continue;const exact=rows.filter(r=>r.targetKind==='code');for(const r of rows)if(exact.length!==1||r!==exact[0]){r.targetId='';r.targetKind='ambiguous';r.targetOptions=[id]}}
 }
-function chooseScaleDriver(i,id){pullPlan();planRows[i].driverId=id;planRows[i].manualDriver=true;prepareScaleMatches();renderPlan()}
+function chooseScaleDriver(i,id){pullPlan();planRows[i].driverId=id;planRows[i].manualDriver=true;prepareScaleMatches();renderPlan();focusPlanReview(i)}
 function chooseScaleTarget(i,id){planRows[i].targetId=id==='new'?'':id;planRows[i].targetKind=id==='new'?'new':id?'manual':'ambiguous'}
 function planDriverResults(i,q){
  const terms=norm(q).split(/\s+/).filter(Boolean);
@@ -234,27 +234,32 @@ function filterPlanDrivers(i,q){const el=document.getElementById('driverResults'
 function scaleMatchInfo(r,i){
  const d=driver(r.driverId),target=get(db.routes,r.targetId);
  const candidates=(r.targetOptions||[]).map(id=>get(db.routes,id)).filter(Boolean);
- return '<div style="font-weight:650">'+esc(r.driverName||'Sem motorista')+'</div>'+
- (d&&norm(d.name)!==norm(r.driverName)?'<small style="display:block;color:var(--green)">Cadastro: '+esc(d.name)+'</small>':'')+
- (planContext.importStatus!=='vacant'?'<details '+(!d&&r.driverName?'open':'')+'><summary>'+ (d?'Trocar motorista': 'Buscar motorista')+'</summary><label>Digite nome ou apelido</label><input type="search" autocomplete="off" id="driverSearch'+i+'" value="'+esc(d?'':r.driverName||'')+'" oninput="filterPlanDrivers('+i+',this.value)" placeholder="Buscar motorista"><div id="driverResults'+i+'">'+planDriverResults(i,d?'':r.driverName||'')+'</div></details>':'')+
- (target?'<small style="display:block;color:var(--green)">Vincular à rota existente '+esc(target.code||'sem código')+(r.targetKind==='suggested'?' · regiões e modal compatíveis':'')+'</small>':'')+
- (target&&target.driverId&&target.driverId!==r.driverId?'<p class="notice warning">Já possui outro driver; será preservada.</p>':'')+
- (r.targetKind==='ambiguous'?'<label>Mais de uma correspondência de rota: escolha</label><select onchange="chooseScaleTarget('+i+',this.value)"><option value="">Conferir rota</option>'+candidates.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.code+' · '+t.regionNames.join(' / '))+'</option>').join('')+'<option value="new">Criar rota nova</option></select>':'')+
- (r.regionText?'<small class="muted">Original: '+esc(r.regionText)+'</small>':'');
+ return (d&&norm(d.name)!==norm(r.driverName)?'<p class="muted">No PDF: '+esc(r.driverName)+'</p>':'')+
+ (planContext.importStatus!=='vacant'?'<label for="driverSearch'+i+'">'+(d?'Trocar motorista':'Buscar motorista')+'</label><input type="search" autocomplete="off" id="driverSearch'+i+'" value="'+esc(d?'':r.driverName||'')+'" oninput="filterPlanDrivers('+i+',this.value)" placeholder="Nome ou apelido"><div id="driverResults'+i+'">'+(d?'':planDriverResults(i,r.driverName||''))+'</div>':'')+
+ (target?'<p class="muted">Vincular à rota '+esc(target.code||'sem código')+(r.targetKind==='suggested'?' · regiões e modal compatíveis':'')+'</p>':'')+
+ (r.targetKind==='ambiguous'?'<label for="planTarget'+i+'">Escolha a rota correspondente</label><select id="planTarget'+i+'" onchange="chooseScaleTarget('+i+',this.value)"><option value="">Conferir rota</option>'+candidates.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.code+' · '+t.regionNames.join(' / '))+'</option>').join('')+'<option value="new">Criar rota nova</option></select>':'')+
+ (r.regionText&&norm(r.regionText)!==norm(r.regions)?'<p class="muted">Destino no PDF: '+esc(r.regionText)+'</p>':'');
 }
 // The old route code is retained only in planOriginalCode for audit/history.
-function switchPlanCycle(id){planContext.shift=id;loadParsedPlan()}
+function switchPlanCycle(id){planContext.shift=id;planContext.reviewDone=new Set();planContext.reviewOpen=false;loadParsedPlan(false)}
 function changePlanDate(v){if(v){pullPlan();planContext.date=v;if(hasScaleDrivers())prepareScaleMatches();renderPlan()}}
 function hasScaleDrivers(){return (planContext?.parsed?.layout==='escala'||planContext?.parsed?.rows?.some(r=>r.driverName))}
 function changeImportStatus(v){planContext.importStatus=v;pullPlan();renderPlan()}
-function planHeader(){
+function planCount(count,singular,plural){return count+' '+(count===1?singular:plural)}
+function planHeader(assessment,overlaps){
  const p=planContext.parsed;if(!p)return '';
  const cycles=[...new Set(p.rows.map(r=>r.sourceCycle))];
  const options=db.shifts.filter(s=>!s.inactive&&cycles.includes(String(s.name||s.id).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1'))).map(s=>'<option value="'+esc(s.id)+'" '+(s.id===planContext.shift?'selected':'')+'>'+esc(s.name)+'</option>').join('');
- const assessment=planPdfAssessment(p);
- const pageInfo=assessment.pageCount?'<div class="notice"><strong>📄 PDF: '+assessment.pageCount+' página(s) · '+p.rows.length+' rota(s) reconhecida(s)'+(assessment.expected?' / '+assessment.expected+' informadas':'')+'</strong>'+(assessment.pageCounts.length?'<div style="font-size:.85rem">Por página: '+assessment.pageCounts.map((n,i)=>'pág. '+(i+1)+': '+n).join(' · ')+'</div>':'')+'</div>':'';
- const blocking=assessment.discrepancies.length?'<div class="notice warning"><strong>Importação bloqueada até corrigir o reconhecimento:</strong> '+assessment.discrepancies.map(esc).join(' · ')+'</div>':'';
- return pageInfo+blocking+'<div class="row" style="align-items:center;justify-content:space-between;flex-wrap:wrap"><strong>'+esc(sh(planContext.shift)?.name||'Ciclo')+' · '+planRows.length+' rotas</strong><input type="date" aria-label="Data do planejamento" style="width:auto;max-width:155px" value="'+esc(planContext.date)+'" onchange="changePlanDate(this.value)"></div>'+(cycles.length>1||!planRows.length?'<label>Ciclo</label><select onchange="switchPlanCycle(this.value)">'+options+'</select>':'')+'<small class="muted">Regiões e modais preenchidos automaticamente.</small>'+ (hasScaleDrivers()?'<label>Status da escala importada</label><select onchange="changeImportStatus(this.value)">'+[['to_assign','Atribuir (reservar drivers)'],['assigned','Atribuído'],['done','Finalizou Rota (confirmar viagens realizadas)'],['rts','RTS (confirmar viagens realizadas)'],['vacant','Importar sem motoristas']].map(([v,n])=>'<option value="'+v+'" '+(planContext.importStatus===v?'selected':'')+'>'+n+'</option>').join('')+'</select>'+(['done','rts'].includes(planContext.importStatus)?'<p class="notice warning">Confirme apenas viagens realmente encerradas. Sem horário informado, será registrada a data do documento, sem horário exato.</p><label>Horário de encerramento (opcional, para todas)</label><input type="time" value="'+esc(planContext.completionTime||'')+'" onchange="planContext.completionTime=this.value">':''):'<small class="muted">Nenhum driver será atribuído.</small>')+'<small class="muted">Código operacional: Nova rota. Rota antiga mantida apenas como referência.</small>'+'';
+ const changeCycle=cycles.length>1||!planRows.length;
+ const scale=hasScaleDrivers();
+ const terminalStatus=['done','rts'].includes(planContext.importStatus);
+ const pageDetails=assessment.pageCount?'<p class="muted">'+planCount(assessment.pageCount,'página','páginas')+' · '+planCount(p.rows.length,'rota lida','rotas lidas')+(assessment.expected?' / '+assessment.expected+' esperadas':'')+'</p>'+(assessment.pageCounts.length>1?'<p class="muted">Por página: '+assessment.pageCounts.map((n,i)=>(i+1)+': '+n).join(' · ')+'</p>':''):'';
+ const updateControl=overlaps?'<label class="choice plan-option"><input type="checkbox" '+(planContext.updateExisting?'checked':'')+' onchange="planContext.updateExisting=this.checked"> Atualizar dados de rotas existentes não encerradas</label><p class="muted">Quando marcado, atualiza ondas, vagas, placa planejada e destinos informados.</p>':'';
+ return '<div class="plan-context"><div><label for="planDate">Data</label><input id="planDate" type="date" value="'+esc(planContext.date)+'" onchange="changePlanDate(this.value)"></div>'+(changeCycle?'<div><label for="planCycle">Ciclo</label><select id="planCycle" onchange="switchPlanCycle(this.value)">'+options+'</select></div>':'<div class="plan-cycle"><span>Ciclo</span><strong>'+esc(sh(planContext.shift)?.name||'—')+'</strong></div>')+'</div>'+
+ (scale?'<label for="planImportStatus">Status da escala</label><select id="planImportStatus" onchange="changeImportStatus(this.value)">'+[['to_assign','Atribuir (reservar motoristas)'],['assigned','Atribuído'],['done','Finalizou rota'],['rts','RTS'],['vacant','Importar sem motoristas']].map(([v,n])=>'<option value="'+v+'" '+(planContext.importStatus===v?'selected':'')+'>'+n+'</option>').join('')+'</select>':'')+
+ (terminalStatus?'<p class="notice warning">Use este status só para viagens encerradas. Sem horário, será registrada apenas a data.</p><label for="planCompletionTime">Horário de encerramento (opcional)</label><input id="planCompletionTime" type="time" value="'+esc(planContext.completionTime||'')+'" onchange="planContext.completionTime=this.value">':'')+
+ (overlaps?'<p class="plan-preserve muted">Por padrão, as rotas já cadastradas são preservadas.</p>':'')+
+ (pageDetails||updateControl?'<details class="plan-panel"><summary>Detalhes e opções do PDF</summary><div class="plan-panel-body">'+pageDetails+updateControl+'</div></details>':'');
 }
 
 // A persistent review queue for the current PDF; index-based keys are stable even
@@ -276,6 +281,8 @@ function planReviewIssues(){
   }
   if(hasScaleDrivers()&&r.driverName&&!r.driverId&&planContext.importStatus!=='vacant')add('driver','Motorista não vinculado ao cadastro',1);
   if(hasScaleDrivers()&&r.targetKind==='ambiguous')add('target','Correspondência ambígua: escolha uma rota existente ou nova',0);
+  const target=hasScaleDrivers()&&get(db.routes,r.targetId);
+  if(target?.driverId&&target.driverId!==r.driverId)add('assigned','Já tem outro motorista, que será preservado',1);
   // A comparison warning names the route and its disputed field.
   for(let k=0;k<warnings.length;k++){
    const w=String(warnings[k]),m=w.match(/^Rota\s+([^:]+):\s*(.+)/i);
@@ -297,38 +304,52 @@ function togglePlanReview(id){
  pullPlan();
  const done=planContext.reviewDone||(planContext.reviewDone=new Set());
  if(done.has(id))done.delete(id);else done.add(id);
+ planContext.reviewOpen=true;
  renderPlan();
- document.getElementById('planReviewQueue')?.scrollIntoView({behavior:'smooth',block:'start'});
+ document.querySelector('#planReviewQueue > summary')?.focus();
 }
 function focusPlanReview(i){
  const card=document.getElementById('planRow'+i);
  if(!card)return;
- card.scrollIntoView({behavior:'smooth',block:'start'});
- const details=card.querySelector('details');if(details)details.open=true;
- const input=card.querySelector('input[id^="pc"]');if(input)input.focus({preventScroll:true});
+ card.open=true;
+ card.scrollIntoView({block:'start'});
+ card.querySelector('summary')?.focus({preventScroll:true});
 }
-function renderPlan(){
- const existing=r=>existingPlanningRoute(r);
- const issues=planReviewIssues(),done=planContext.reviewDone||(planContext.reviewDone=new Set());
- const pending=issues.filter(x=>!done.has(x.id)),reviewed=issues.filter(x=>done.has(x.id));
- const issueItem=x=>'<div class="card" style="padding:10px;margin:6px 0;border-left:4px solid '+(done.has(x.id)?'var(--green)':'var(--red)')+'"><div style="display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap"><span style="flex:1"><b>'+(done.has(x.id)?'✓ Conferido':'⚠ Pendente')+'</b> · '+esc(x.label)+(x.blocking?' <small>(diferença estrutural: bloqueia a importação)</small>':'')+'</span><div style="display:flex;gap:5px;flex-wrap:wrap">'+(x.index>=0?'<button type="button" onclick="focusPlanReview('+x.index+')">Editar rota</button>':'')+'<button type="button" onclick="togglePlanReview('+JSON.stringify(x.id).replace(/"/g,'&quot;')+')">'+(done.has(x.id)?'Reabrir':'Marcar conferido')+'</button></div></div></div>';
- const counter='<div class="notice" role="status" aria-live="polite"><strong>📋 Conferência do PDF: '+pending.length+' pendente(s) · '+reviewed.length+' conferido(s)</strong><div style="font-size:.88rem">Pendências primeiro. Ao conferir, o item vai para o fim da fila. Dados em branco podem ser editados abaixo.</div></div>';
- const queue=(issues.length?'<section id="planReviewQueue" aria-label="Fila de pendências do PDF" style="scroll-margin-top:12px"><h3>⚠ A conferir primeiro ('+pending.length+')</h3>'+(pending.length?pending.map(issueItem).join(''):'<p class="muted">Nenhuma pendência em aberto.</p>')+(reviewed.length?'<details><summary>✓ Conferidos ('+reviewed.length+')</summary>'+reviewed.map(issueItem).join('')+'</details>':'')+'</section>':'<p class="notice">✓ Nenhuma divergência identificada automaticamente. Confira os dados antes de importar.</p>');
+function setPlanIncluded(i,checkbox){
+ planRows[i].include=checkbox.checked;
+ checkbox.closest('.plan-route')?.classList.toggle('plan-excluded',!checkbox.checked);
+}
+function renderPlan(preserveOpen=true){
+ const scale=hasScaleDrivers(),existing=r=>existingPlanningRoute(r);
+ const allIssues=planReviewIssues(),done=planContext.reviewDone||(planContext.reviewDone=new Set());
+ const issues=allIssues.filter(x=>!x.blocking),pending=issues.filter(x=>!done.has(x.id)),reviewed=issues.filter(x=>done.has(x.id));
+ const assessed=planPdfAssessment(planContext.parsed),canImport=!!planRows.length&&assessed.complete;
+ const blocking=assessed.discrepancies.length?'<div class="notice warning" role="alert"><strong>Importação bloqueada</strong><ul>'+assessed.discrepancies.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>':!planRows.length?'<p class="notice warning">Nenhuma rota corresponde a este ciclo.</p>':'';
+ const routeLabel=planCount(planRows.length,'rota','rotas');
+ const issueItem=x=>'<li><span>'+esc(x.label)+'</span><div class="plan-issue-actions">'+(x.index>=0?'<button type="button" class="ghost" onclick="focusPlanReview('+x.index+')">Ver rota</button>':'')+'<button type="button" onclick="togglePlanReview('+esc(JSON.stringify(x.id))+')">'+(done.has(x.id)?'Reabrir':'Marcar conferido')+'</button></div></li>';
+ const queue=issues.length?'<details class="plan-panel plan-review" id="planReviewQueue" '+(planContext.reviewOpen?'open':'')+' ontoggle="if(this.isConnected)planContext.reviewOpen=this.open"><summary>'+(pending.length?planCount(pending.length,'ponto a conferir','pontos a conferir'):'Conferência concluída')+'</summary><div class="plan-panel-body">'+(pending.length?'<ul class="plan-issues">'+pending.map(issueItem).join('')+'</ul>':'')+(reviewed.length?'<details><summary>Já conferidos ('+reviewed.length+')</summary><ul class="plan-issues">'+reviewed.map(issueItem).join('')+'</ul></details>':'')+'</div></details>':'';
  const issuesByRow=new Map();
- for(const x of issues)if(x.index>=0){if(!issuesByRow.has(x.index))issuesByRow.set(x.index,[]);issuesByRow.get(x.index).push(x)}
- const order=planRows.map((r,i)=>({r,i,issues:issuesByRow.get(i)||[]}));
- order.sort((a,b)=>{
-  const state=x=>x.issues.some(t=>!done.has(t.id))?0:x.issues.length?2:1;
-  return state(a)-state(b)||a.i-b.i;
- });
- const rowMarkup=order.map(({r,i,issues:ri})=>{
-  const unresolved=ri.filter(x=>!done.has(x.id));
-  return '<div class="card" id="planRow'+i+'" style="margin:6px 0;padding:9px;scroll-margin-top:16px;'+(unresolved.length?'border-left:4px solid var(--red);':ri.length?'border-left:4px solid var(--green);':'')+'"><div class="row" style="align-items:center;justify-content:space-between"><strong>'+esc(r.code)+'</strong>'+(r.originalCode&&norm(r.originalCode)!==norm(r.code)?'<small class="muted" style="display:block">Rota antiga: '+esc(r.originalCode)+'</small>':'')+'<small class="muted">'+(existing(r)?'Já cadastrada':hasScaleDrivers()?(r.driverId?'Driver reconhecido':'Conferir driver'):'Sem driver')+'</small></div>'+(ri.length?'<small style="font-weight:700;color:'+(unresolved.length?'var(--red)':'var(--green)')+'">'+(unresolved.length?'⚠ '+unresolved.length+' pendência(s)':'✓ Conferida')+'</small>':'')+'<div>'+esc(r.regions||'Região não identificada')+'</div><small>'+esc(r.modal||'Modal não identificado')+' · página '+(r.page||'?')+'</small>'+(r.plate?'<div><small>🚗 Placa do documento: <b>'+esc(r.plate)+'</b></small></div>':'')+(r.plate?(()=>{const matches=planPlateMatches(r.plate);return matches.length===1?'<small style="color:var(--green)">✓ Placa vinculada ao cadastro de '+esc(matches[0].name)+'</small>'+(planVehicleFamily(r.modal)&&planVehicleFamily(mod(matches[0].modal))&&planVehicleFamily(r.modal)!==planVehicleFamily(mod(matches[0].modal))?'<p class="notice warning">⚠ Modal divergente: PDF indica '+esc(r.modal)+'; cadastro indica '+esc(mod(matches[0].modal))+'. Confira o veículo.</p>':''):matches.length>1?'<p class="notice warning">⚠ Placa compartilhada por '+matches.length+' motoristas: '+matches.map(d=>esc(d.name)).join(' / ')+'. Confira quem fará a rota.</p>':'<p class="notice warning">⚠ Placa não encontrada nos cadastros. Revise antes da atribuição.</p>'})():'<small class="muted">Placa não informada no PDF</small>')+(hasScaleDrivers()?scaleMatchInfo(r,i):'')+'<details '+(unresolved.length||!r.regions?'open':'')+'><summary style="font-size:12px;color:var(--muted)">Editar, se necessário</summary><label class="choice"><input type="checkbox" '+(r.include?'checked':'')+' onchange="planRows['+i+'].include=this.checked"> Incluir esta rota</label><div class="two"><div>'+field('pc'+i,'Rota',r.code)+'</div><div>'+field('pm'+i,'Modal indicado',r.modal)+'</div></div>'+field('pr'+i,'Cidades / regiões',r.regions)+'<div class="two"><div>'+field('pt'+i,'Cidade no PDF',r.cityText)+'</div><div>'+field('pp'+i,'Placa do PDF',r.plate)+'</div></div>'+field('pb'+i,'Bairros / localidades',r.neighborhoodText)+'</details></div>';
+ for(const x of pending)if(x.index>=0)issuesByRow.set(x.index,(issuesByRow.get(x.index)||0)+1);
+ const openRows=new Set(preserveOpen?[...document.querySelectorAll('.plan-route[open]')].map(el=>el.dataset.planIndex):[]);
+ const order=planRows.map((r,i)=>({r,i,n:issuesByRow.get(i)||0}));
+ order.sort((a,b)=>Number(!!b.n)-Number(!!a.n)||a.i-b.i);
+ const rows=order.map(({r,i,n})=>{
+  const d=scale&&planContext.importStatus!=='vacant'?driver(r.driverId):null;
+  const driverName=scale&&planContext.importStatus!=='vacant'?d?.name||r.driverName:'';
+  const matches=r.plate?planPlateMatches(r.plate):[];
+  const meta=[r.modal,r.plate,r.page?'p. '+r.page:''].filter(Boolean);
+  const extra=[r.originalCode&&norm(r.originalCode)!==norm(r.code)?'Rota antiga: '+r.originalCode:'',
+   matches.length?'Placa no cadastro: '+matches.map(d=>[d.name,mod(d.modal)].filter(Boolean).join(' · ')).join(' / '):''].filter(Boolean);
+  return '<details class="plan-route'+(r.include?'':' plan-excluded')+'" id="planRow'+i+'" data-plan-index="'+i+'" '+(openRows.has(String(i))?'open':'')+'><summary><div class="plan-route-title"><b>'+esc(r.code||'Sem código')+'</b><span>'+esc(r.regions||'Sem destino')+'</span>'+(n?'<small class="plan-route-alert" aria-label="'+planCount(n,'ponto a conferir','pontos a conferir')+'" title="'+planCount(n,'ponto a conferir','pontos a conferir')+'">! '+n+'</small>':'')+'</div>'+(driverName?'<small class="plan-route-driver">'+esc(driverName)+'</small>':'')+'</summary><div class="plan-route-body">'+
+   (meta.length?'<p class="muted">'+esc(meta.join(' · '))+'</p>':'')+
+   ((!scale&&existing(r))||extra.length?'<p class="muted">'+esc([!scale&&existing(r)?'Já cadastrada':'',...extra].filter(Boolean).join(' · '))+'</p>':'')+
+   (scale?scaleMatchInfo(r,i):'')+
+   '<label class="choice plan-option"><input type="checkbox" '+(r.include?'checked':'')+' onchange="setPlanIncluded('+i+',this)"> Incluir esta rota</label>'+
+   '<div class="two"><div>'+field('pc'+i,'Rota',r.code)+'</div><div>'+field('pm'+i,'Modal indicado',r.modal)+'</div></div>'+field('pr'+i,'Cidades / regiões',r.regions)+'<div class="two"><div>'+field('pt'+i,'Cidade no PDF',r.cityText)+'</div><div>'+field('pp'+i,'Placa do PDF',r.plate)+'</div></div>'+field('pb'+i,'Bairros / localidades',r.neighborhoodText)+'</div></details>';
  }).join('');
- const assessed=planPdfAssessment(planContext.parsed),canImport=planRows.length&&assessed.complete;
- const overlaps=!hasScaleDrivers()&&planRows.some(r=>existing(r));
- const updateControl=overlaps?'<p class="muted">Por padrão, o planejamento só cria rotas novas e preserva as existentes.</p><label class="choice"><input type="checkbox" '+(planContext.updateExisting?'checked':'')+' onchange="planContext.updateExisting=this.checked"> Atualizar dados do PDF em rotas existentes não encerradas (ondas, vagas, placa planejada e destinos informados)</label>':'';
- show('Importar planejamento',planHeader()+counter+queue+updateControl+(canImport?'<button class="primary" onclick="confirmPlan()">Revisar e importar</button>':'<p class="notice warning">'+(planRows.length?'Existem diferenças estruturais que impedem garantir o total de rotas; confira o PDF.':'Nenhuma rota corresponde a este ciclo.')+'</p>')+'<h3>Rotas — pendentes primeiro</h3>'+rowMarkup+'<div id="err" class="error"></div>'+(canImport?'<button class="primary" onclick="confirmPlan()">Confirmar importação</button>':''));
+ const overlaps=!scale&&planRows.some(existing);
+ const footer=canImport?'<div class="plan-footer"><div id="err" class="error" role="alert"></div><button type="button" class="primary" onclick="confirmPlan()">Revisar importação</button></div>':'';
+ show('Prévia do PDF','<div class="plan-preview">'+planHeader(assessed,overlaps)+blocking+queue+(planRows.length?'<section aria-label="Rotas do PDF"><h3>'+routeLabel+'</h3><div class="plan-routes">'+rows+'</div></section>':'')+(!canImport?'<div id="err" class="error" role="alert"></div>':'')+'</div>',footer);
 }
 function pullPlan(){planRows.forEach((r,i)=>{r.code=val('pc'+i);r.modal=val('pm'+i);r.regions=val('pr'+i);r.cityText=val('pt'+i);r.plate=val('pp'+i);r.neighborhoodText=val('pb'+i)})}
 function existingPlanningRoute(route,ctx=planContext){
