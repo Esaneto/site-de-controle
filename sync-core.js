@@ -255,6 +255,12 @@ function parseScalePages(pages,regions){
    // Discover headers by meaning, not absolute position. Repeated headers may appear anywhere.
    const identified=cells.map(c=>({type:classify(c.str),x:c.x})).filter(c=>c.type);
    const unique=new Map();for(const item of identified)if(!unique.has(item.type))unique.set(item.type,item);
+   // The three-column dispatch sheet labels its code as VEÍCULO and its destination as ROTA.
+   if(sourceCycle&&modal&&cells.length===3&&cells.map(c=>k(c.str)).join('|')==='veiculo|rota|motorista'){
+    header=cells.map((c,i)=>({type:['code','region','driver'][i],x:c.x}));
+    pending=null;
+    continue;
+   }
    if(unique.has('driver')&&unique.has('code')&&unique.has('region')&&unique.size>=3){
     header=[...unique.values()].sort((a,b)=>a.x-b.x);
     continue;
