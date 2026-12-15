@@ -299,3 +299,46 @@ test('filtro de distância prioriza rotas mais distantes de Campos sem serviços
  const combined={code:'I3',planCity:'Carapebus / Macaé',regionNames:[]};
  assert.equal(sandbox.distance(combined).name,'Macaé');
 });
+
+function planningImportHarness({update=false,approve=true,backup=true,persisted=true,rows,status='vacant'}={}){
+ const base={id:'existing',date:'2026-12-21',shiftId:'pm',code:'A1',status,driverId:'driver-test',plate:'AAA0A00',planPlate:'AAA0A00',wave:1,vaga:'H1',regionIds:['c'],regionNames:['Campos'],events:[]};
+ const next=(code='A2',regions='Campos')=>({include:true,code,newCode:code,originalCode:'',regions,modal:'Van',plate:'BBB0B00',wave:'2',vaga:'H5',cityText:'Campos',neighborhoodText:'Centro',clusters:[],notes:'Conferir na saída'});
+ const rowSet=(rows||[next('A1'),next()]);
+ const trace={confirms:[],backup:[],persist:0,errors:[],toast:[]};
+ const ctx={structuredClone,db:{shifts:[{id:'pm'}],regions:[{id:'c',name:'Campos'}],routes:[structuredClone(base)]},planContext:{date:'2026-12-21',shift:'pm',parsed:{},updateExisting:update},planRows:rowSet,
+  SyncCore:{equal:(a,b)=>JSON.stringify(a)===JSON.stringify(b),validate:()=>{}},norm:x=>String(x||'').toLowerCase(),clone:structuredClone,planPdfAssessment:()=>({complete:true}),hasScaleDrivers:()=>false,pullPlan:()=>{},terminal:s=>['done','rts','cancelled'].includes(s),uid:()=> 'new',sh:()=>({name:'PM'}),reg:()=> 'Campos',now:()=> 'now',event:(r,kind,detail)=>r.events.push({kind,detail}),shortDate:()=> '21/12/2026',confirm:s=>{trace.confirms.push(s);return approve},storePrevious:o=>{trace.backup.push(structuredClone(o));return backup},persist:()=>{trace.persist++;return persisted},closeSheet:()=>{},render:()=>{},error:s=>trace.errors.push(s),toast:s=>trace.toast.push(s)};
+ vm.createContext(ctx);
+ vm.runInContext(v2.slice(v2.indexOf('function existingPlanningRoute('),v2.indexOf('function confirmScaleImport(')),ctx);
+ vm.runInContext('confirmPlan()',ctx);
+ return {ctx,trace,base};
+}
+test('planejamento preserva rota existente por padrão e conta apenas rotas novas no resumo',()=>{
+ const {ctx,trace,base}=planningImportHarness();
+ assert.deepEqual(ctx.db.routes[0],base);
+ assert.equal(ctx.db.routes.length,2);assert.equal(ctx.db.routes[1].code,'A2');assert.equal(ctx.db.routes[1].driverId,'');
+ assert.match(trace.confirms[0],/1 nova\(s\) · 0 atualizada\(s\) · 1 preservada\(s\)/);
+ assert.equal(trace.persist,1);assert.deepEqual(trace.backup[0].routes[0],base);
+});
+test('planejamento só atualiza metadados de rota em aberto por escolha e mantém a atribuição',()=>{
+ const {ctx,trace}=planningImportHarness({update:true});
+ const r=ctx.db.routes[0];
+ assert.equal(r.wave,2);assert.equal(r.vaga,'H5');assert.equal(r.planPlate,'BBB0B00');
+ assert.equal(r.driverId,'driver-test');assert.equal(r.plate,'AAA0A00');
+ assert.match(trace.confirms[0],/1 nova\(s\) · 1 atualizada\(s\) · 0 preservada\(s\)/);
+ const done=planningImportHarness({update:true,status:'done'});
+ assert.deepEqual(done.ctx.db.routes[0],done.base);
+});
+test('cancelar, falhar backup ou falhar persistência não altera rotas em memória',()=>{
+ for(const opts of [{approve:false},{backup:false},{persisted:false}]){
+  const {ctx,trace,base}=planningImportHarness({...opts,update:true});
+  assert.deepEqual(ctx.db.routes,[base]);
+  if(!opts.approve&&opts.approve===false){assert.equal(trace.persist,0);assert.equal(trace.backup.length,0);}
+  if(opts.backup===false){assert.equal(trace.persist,0);assert.match(trace.errors[0],/cópia de segurança/);}
+  if(opts.persisted===false)assert.match(trace.errors[0],/Falha ao salvar/);
+ }
+});
+test('planejamento com todas rotas já existentes não grava nada',()=>{
+ const {ctx,trace,base}=planningImportHarness({rows:[{include:true,code:'A1',newCode:'A1',regions:'Campos',modal:'Van'}]});
+ assert.deepEqual(ctx.db.routes,[base]);assert.equal(trace.persist,0);assert.equal(trace.confirms.length,0);
+ assert.match(trace.errors[0],/1 rota\(s\) existente\(s\) preservada\(s\)/);
+});
