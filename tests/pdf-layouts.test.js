@@ -25,3 +25,19 @@ for(let seed=1;seed<=250;seed++){
 const pages=[make(shuffle(names,10),15),make(shuffle(names,11),15)];
 assert.equal(Core.parseScalePages(pages,regions).rows.length,2);
 console.log('Passed '+count+' shuffled PDF layouts plus multi-page case.');
+
+(function reportWithVehicleRouteDriverHeaders(){
+ const width=595,items=[];
+ const xs=[48.5,116.6,306.5];
+ function line(y,values){values.forEach((str,i)=>items.push({str,transform:[1,0,0,1,xs[i],y]}))}
+ line(778,['ESCALA AM — 01/12/2026']);
+ line(732,['UTILITÁRIOS']);line(712.5,['VEÍCULO','ROTA','MOTORISTA']);
+ line(694,['A5','São Fidélis/Cardoso Moreira','João Teste']);line(675.5,['A8','Macaé','Ana Teste']);
+ line(646,['VANS']);line(622,['VEÍCULO','ROTA','MOTORISTA']);line(600,['A3','Macaé','Maria Teste']);
+ const result=Core.parseScalePages([{width,height:842,items}],[...regions,{id:'g5',name:'São Fidélis'},{id:'g6',name:'Cardoso Moreira'}]);
+ assert.equal(result.date,'2026-12-01');
+ assert.deepEqual(result.rows.map(r=>[r.code,r.regionText,r.driverName,r.modal,r.sourceCycle]),[
+  ['A5','São Fidélis/Cardoso Moreira','João Teste','UTILITÁRIOS','AM1'],['A8','Macaé','Ana Teste','UTILITÁRIOS','AM1'],['A3','Macaé','Maria Teste','VANS','AM1']]);
+ assert.deepEqual(result.rows[0].regionIds,['g5','g6']);
+ assert.deepEqual(result.warnings,[]);
+})();
