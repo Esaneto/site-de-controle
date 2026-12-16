@@ -224,7 +224,7 @@ async function applyPmAssignments20261216(){
   const shiftId=shifts[0].id;
   for(const target of targets){
    const possible=state.routes.filter(r=>r.date==='2026-12-16'&&r.shiftId===shiftId&&normal(r.code).replace(/\s/g,'')===normal(target.code).replace(/\s/g,'')&&r.status!=='cancelled');
-   if(possible.length!==1)throw Error('PM 16/12: '+target.code+' has '+possible.length+' matching routes');
+   if(possible.length!==1){console.log('PM_1612_DIAGNOSTIC '+JSON.stringify({shiftId,shifts:state.shifts.map(x=>({id:x.id,name:x.name})),routes:state.routes.filter(x=>x.date==='2026-12-16').map(x=>({code:x.code,planNewCode:x.planNewCode,shiftId:x.shiftId,status:x.status,hasDriver:!!x.driverId})),otherC16:state.routes.filter(x=>normal(x.code).replace(/\\s/g,'')==='c16').map(x=>({date:x.date,shiftId:x.shiftId,status:x.status}))}));throw Error('PM 16/12: '+target.code+' has '+possible.length+' matching routes')}
    const route=possible[0];
    const drivers=state.drivers.filter(d=>normal(d.name)===normal(target.name)&&String(d.plate||'').toUpperCase().replace(/[^A-Z0-9]/g,'')===target.plate);
    if(drivers.length!==1)throw Error('PM 16/12: '+target.code+' driver/plate match count '+drivers.length);
