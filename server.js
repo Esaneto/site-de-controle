@@ -223,21 +223,30 @@ async function applyPmAssignments20261216(){
   if(shifts.length!==1)throw Error('PM 16/12: unable to identify a unique PM shift: '+JSON.stringify(shifts.map(x=>({id:x.id,name:x.name}))));
   const shiftId=shifts[0].id;
   for(const target of targets){
-   const possible=state.routes.filter(r=>r.date==='2026-12-16'&&r.shiftId===shiftId&&normal(r.code).replace(/\s/g,'')===normal(target.code).replace(/\s/g,'')&&r.status!=='cancelled');
-   if(possible.length!==1){console.log('PM_1612_DIAGNOSTIC '+JSON.stringify({shiftId,shifts:state.shifts.map(x=>({id:x.id,name:x.name})),routes:state.routes.filter(x=>x.date==='2026-12-16').map(x=>({code:x.code,planNewCode:x.planNewCode,shiftId:x.shiftId,status:x.status,hasDriver:!!x.driverId})),otherC16:state.routes.filter(x=>normal(x.code).replace(/\\s/g,'')==='c16').map(x=>({date:x.date,shiftId:x.shiftId,status:x.status}))}));throw Error('PM 16/12: '+target.code+' has '+possible.length+' matching routes')}
-   const route=possible[0];
+   const existing=state.routes.filter(r=>r.date==='2026-12-16'&&r.shiftId===shiftId&&normal(r.code).replace(/\s/g,'')===normal(target.code).replace(/\s/g,'')&&r.status!=='cancelled');
+   if(existing.length>1)throw Error('PM 16/12: '+target.code+' duplicated');
    const drivers=state.drivers.filter(d=>normal(d.name)===normal(target.name)&&String(d.plate||'').toUpperCase().replace(/[^A-Z0-9]/g,'')===target.plate);
    if(drivers.length!==1)throw Error('PM 16/12: '+target.code+' driver/plate match count '+drivers.length);
    const driver=drivers[0];
    if(!driver.active||driver.blocked)throw Error('PM 16/12: '+target.name+' inactive or blocked');
-   if(route.driverId&&route.driverId!==driver.id)throw Error('PM 16/12: '+target.code+' already belongs to another driver');
-   if(['done','rts'].includes(route.status)&&route.driverId!==driver.id)throw Error('PM 16/12: '+target.code+' already finalized');
-   if(route.driverId!==driver.id||route.status==='to_assign'||route.status==='vacant'||route.status==='free'){
-    route.driverId=driver.id;route.driverName=driver.name;route.plate=driver.plate;
-    if(['to_assign','vacant','free'].includes(route.status))route.status='assigned';
-    route.updatedAt=new Date().toISOString();
-    reports.push({code:target.code,driver:driver.name,result:'assigned'});
-   }else reports.push({code:target.code,driver:driver.name,result:'already_assigned'});
+   const city=target.code==='C16'?'Macaé':'Conceição de Macabu';
+   const matchedRegions=state.regions.filter(x=>normal(x.name)===normal(city));
+   if(matchedRegions.length!==1)throw Error('PM 16/12: no unique region '+city+' ('+matchedRegions.length+')');
+   const region=matchedRegions[0];
+   const modal=state.modals.find(m=>m.id===driver.modal)?.name||'';
+   let route=existing[0];
+   if(route){
+    if(route.driverId&&route.driverId!==driver.id)throw Error('PM 16/12: '+target.code+' already belongs to another driver');
+    if(['done','rts'].includes(route.status)&&route.driverId!==driver.id)throw Error('PM 16/12: '+target.code+' already finalized');
+    if(route.driverId!==driver.id||['vacant','free'].includes(route.status)){
+     Object.assign(route,{driverId:driver.id,driverName:driver.name,driverNick:driver.nick||'',plate:driver.plate,modalName:modal,status:'to_assign',late:false,updatedAt:new Date().toISOString()});
+     reports.push({code:target.code,driver:driver.name,result:'assigned'});
+    }else reports.push({code:target.code,driver:driver.name,result:'already_assigned'});
+   }else{
+    // The latest PM PDF and chat contain extra routes not imported in the site.
+    route={id:crypto.randomUUID(),date:'2026-12-16',shiftId,shiftName:shifts[0].name||'PM1',code:target.code,vaga:'',regionIds:[region.id],regionNames:[region.name],notes:'',driverId:driver.id,driverName:driver.name,driverNick:driver.nick||'',plate:driver.plate,modalName:modal,status:'to_assign',late:false,createdAt:new Date().toISOString(),events:[]};
+    state.routes.push(route);reports.push({code:target.code,driver:driver.name,result:'created_and_assigned'});
+   }
   }
   state.settings={...state.settings,pmAssignments20261216:batch};
   Core.validate(state);
