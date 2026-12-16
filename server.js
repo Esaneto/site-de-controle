@@ -209,6 +209,45 @@ async function applyIncrementalRoster20261216(){
  });
 }
 
+
+async function applyPmAssignments20261216(){
+ const batch='pm-2026-12-16-late-assignments';
+ const normal=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+ const targets=[{code:'C16',name:'Lucas Fernandes dos Santos',plate:'TYF2J06'},{code:'F19',name:'Ricardo Frazão Fonseca',plate:'RFO4A57'}];
+ return transaction(async c=>{
+  const q=await c.query('SELECT revision,state FROM decargo_state WHERE id=1 FOR UPDATE');
+  if(!q.rowCount)throw Error('PM 16/12: state absent');
+  const old=q.rows[0].state,state=JSON.parse(JSON.stringify(old)),reports=[];
+  if(state.settings?.pmAssignments20261216===batch){console.log('PM_1612_ALREADY_APPLIED');return}
+  const shifts=state.shifts.filter(x=>/^(pm|pm1)$/i.test(String(x.id||''))||/^(pm|pm1)$/i.test(String(x.name||'')));
+  if(shifts.length!==1)throw Error('PM 16/12: unable to identify a unique PM shift: '+JSON.stringify(shifts.map(x=>({id:x.id,name:x.name}))));
+  const shiftId=shifts[0].id;
+  for(const target of targets){
+   const possible=state.routes.filter(r=>r.date==='2026-12-16'&&r.shiftId===shiftId&&normal(r.code).replace(/\s/g,'')===normal(target.code).replace(/\s/g,'')&&r.status!=='cancelled');
+   if(possible.length!==1)throw Error('PM 16/12: '+target.code+' has '+possible.length+' matching routes');
+   const route=possible[0];
+   const drivers=state.drivers.filter(d=>normal(d.name)===normal(target.name)&&String(d.plate||'').toUpperCase().replace(/[^A-Z0-9]/g,'')===target.plate);
+   if(drivers.length!==1)throw Error('PM 16/12: '+target.code+' driver/plate match count '+drivers.length);
+   const driver=drivers[0];
+   if(!driver.active||driver.blocked)throw Error('PM 16/12: '+target.name+' inactive or blocked');
+   if(route.driverId&&route.driverId!==driver.id)throw Error('PM 16/12: '+target.code+' already belongs to another driver');
+   if(['done','rts'].includes(route.status)&&route.driverId!==driver.id)throw Error('PM 16/12: '+target.code+' already finalized');
+   if(route.driverId!==driver.id||route.status==='to_assign'||route.status==='vacant'||route.status==='free'){
+    route.driverId=driver.id;route.driverName=driver.name;route.plate=driver.plate;
+    if(['to_assign','vacant','free'].includes(route.status))route.status='assigned';
+    route.updatedAt=new Date().toISOString();
+    reports.push({code:target.code,driver:driver.name,result:'assigned'});
+   }else reports.push({code:target.code,driver:driver.name,result:'already_assigned'});
+  }
+  state.settings={...state.settings,pmAssignments20261216:batch};
+  Core.validate(state);
+  const rev=Number(q.rows[0].revision)+1;
+  await c.query('UPDATE decargo_state SET revision=$1,state=$2::jsonb,updated_at=now() WHERE id=1',[rev,JSON.stringify(state)]);
+  await appendAudit(c,'maintenance','server',Core.auditChanges(old,state),rev,batch);
+  console.log('PM_1612_ASSIGNMENTS_APPLIED '+JSON.stringify({revision:rev,assignments:reports}));
+ });
+}
+
 async function inspectDriverDuplicates(){const q=await pool.query('SELECT state FROM decargo_state WHERE id=1');if(!q.rowCount)return;const ds=q.rows[0].state.drivers||[];const tokens=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z ]/g,' ').split(/\s+/).filter(t=>t&&!['de','da','do','dos','das','e'].includes(t));const pairs=[];for(let i=0;i<ds.length;i++)for(let j=i+1;j<ds.length;j++){const a=ds[i],b=ds[j],x=tokens(a.name),y=tokens(b.name),short=x.length<=y.length?x:y,long=x.length<=y.length?y:x;if(short.length<2||short[0]!==long[0]||!short.every(t=>long.includes(t)))continue;pairs.push({a:a.name,b:b.name,samePlate:!!a.plate&&a.plate===b.plate,samePhone:!!a.phone&&a.phone===b.phone})}console.log('Driver duplicate review: '+JSON.stringify({total:ds.length,pairs}));}
 
-app.listen(Number(process.env.PORT)||10000,'0.0.0.0',()=>{console.log('DECARGO 2.2');setupAccounts().then(async active=>{console.log(active?'Contas DECARGO prontas':'Aguardando configuração administrativa; acesso anterior mantido');try{await mergeConfirmedDrivers()}catch(e){console.error('Confirmed driver merge failed:',e.message)}try{await reconcileHelpersOnce()}catch(e){console.error('Helper reconciliation skipped:',e.message)}try{await reconcilePreferencesOnce()}catch(e){console.error('Preferences reconciliation skipped:',e.message)}try{await applyAuthoritativeRoster()}catch(e){console.error('OFFICIAL_ROSTER_FAILED:',e.message)}try{await applyIncrementalRoster20261216()}catch(e){console.error('INCREMENTAL_ROSTER_FAILED:',e.message)}try{await inspectDriverDuplicates()}catch(e){console.error('Driver duplicate review failed:',e.message)}}).catch(e=>console.error('Contas indisponíveis',e.code||'configuração'))});
+app.listen(Number(process.env.PORT)||10000,'0.0.0.0',()=>{console.log('DECARGO 2.2');setupAccounts().then(async active=>{console.log(active?'Contas DECARGO prontas':'Aguardando configuração administrativa; acesso anterior mantido');try{await mergeConfirmedDrivers()}catch(e){console.error('Confirmed driver merge failed:',e.message)}try{await reconcileHelpersOnce()}catch(e){console.error('Helper reconciliation skipped:',e.message)}try{await reconcilePreferencesOnce()}catch(e){console.error('Preferences reconciliation skipped:',e.message)}try{await applyAuthoritativeRoster()}catch(e){console.error('OFFICIAL_ROSTER_FAILED:',e.message)}try{await applyIncrementalRoster20261216()}catch(e){console.error('INCREMENTAL_ROSTER_FAILED:',e.message)}try{await applyPmAssignments20261216()}catch(e){console.error('PM_1612_ASSIGNMENTS_FAILED:',e.message)}try{await inspectDriverDuplicates()}catch(e){console.error('Driver duplicate review failed:',e.message)}}).catch(e=>console.error('Contas indisponíveis',e.code||'configuração'))});
