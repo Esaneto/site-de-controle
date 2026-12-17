@@ -140,8 +140,8 @@ async function applyAuthoritativeRoster(){
 }
 
 
-async function applyIncrementalRoster20261216(){
- const raw=process.env.DECARGO_ROSTER_INCREMENTAL_20261216;
+async function applyIncrementalRoster20261217(){
+ const raw=process.env.DECARGO_ROSTER_INCREMENTAL_20261217;
  if(!raw)return;
  const roster=JSON.parse(raw);
  if(roster.format!=='DECARGO_ROSTER_INCREMENTAL'||roster.version!==1||!Array.isArray(roster.drivers)||roster.drivers.length!==79||!Array.isArray(roster.inactive)||roster.inactive.length!==13)throw Error('Incremental roster snapshot incomplete');
@@ -149,19 +149,19 @@ async function applyIncrementalRoster20261216(){
  const tokens=s=>norm(s).split(' ').filter(w=>w&&!['de','da','do','dos','das','e'].includes(w));
  const plate=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
  const samePerson=(a,b)=>{const x=tokens(a),y=tokens(b);if(x.join(' ')===y.join(' '))return true;if(x.length<2||y.length<2||x[0]!==y[0])return false;const short=x.length<=y.length?x:y,long=x.length<=y.length?y:x;return short.length>=2&&short.every(t=>long.includes(t))};
- const tag='CADASTRO 2026-12-16';
+ const tag='CADASTRO 2026-12-17';
  return transaction(async c=>{
   const q=await c.query('SELECT revision,state FROM decargo_state WHERE id=1 FOR UPDATE');
   if(!q.rowCount)throw Error('Production state missing');
   const old=q.rows[0].state;
-  if(old.settings?.incrementalRoster20261216===tag){console.log('INCREMENTAL_ROSTER_ALREADY_APPLIED');return}
+  if(old.settings?.incrementalRoster20261217===tag){console.log('INCREMENTAL_ROSTER_ALREADY_APPLIED');return}
   const state=JSON.parse(JSON.stringify(old)),claimed=new Set();
   const counts={source:roster.drivers.length,created:0,updated:0,unchanged:0,inactivated:0,activeHeld:0,ambiguous:0};
   const duplicateNames=new Set(roster.drivers.map(d=>norm(d.name)).filter((name,i,all)=>all.indexOf(name)!==i));
   const getModal=name=>{let m=state.modals.find(x=>norm(x.name)===norm(name));if(!m){m={id:crypto.randomUUID(),name};state.modals.push(m)}return m.id};
   for(const entry of roster.drivers){
    if(!entry.name||!entry.modal||!/^[A-Z0-9]{7}$/.test(plate(entry.plate)))throw Error('Invalid current roster record');
-   const p=plate(entry.plate),name=String(entry.name).trim();
+   let p=plate(entry.plate),name=String(entry.name).trim();
    const exact=state.drivers.filter(d=>!claimed.has(d.id)&&norm(d.name)===norm(name));
    let target=exact.find(d=>plate(d.plate)===p);
    if(!target&&exact.length===1&&!duplicateNames.has(norm(name)))target=exact[0];
@@ -169,16 +169,21 @@ async function applyIncrementalRoster20261216(){
     const compatible=state.drivers.filter(d=>!claimed.has(d.id)&&samePerson(d.name,name)&&!duplicateNames.has(norm(name)));
     if(compatible.length===1)target=compatible[0];
    }
+   if(!target&&exact.length&&duplicateNames.has(norm(name))){const sameModal=exact.filter(d=>norm(state.modals.find(m=>m.id===d.modal)?.name)===norm(entry.modal));if(sameModal.length===1)target=sameModal[0]}
    const modal=getModal(entry.modal);
    if(!target){
-    if(exact.length>1)counts.ambiguous++;
+    if(exact.length>1){counts.ambiguous++;continue}
     const id=crypto.randomUUID();
-    state.drivers.push({id,name,nick:'',modal,plate:p,phone:'',regions:'',notes:'',cycle:'',active:true,blocked:false,review:false,rosterSource:tag,updatedAt:new Date().toISOString()});
+    state.drivers.push({id,name,nick:'',modal,plate:p,phone:entry.phone,regions:entry.regions,notes:[entry.notes,entry.extra?"Outra placa: "+entry.extra:""].filter(Boolean).join("\n"),cycle:'',active:true,blocked:false,review:false,rosterSource:tag,updatedAt:new Date().toISOString()});
     claimed.add(id);counts.created++;continue;
    }
    claimed.add(target.id);
    const activeRoute=state.routes.some(r=>r.driverId===target.id&&!['done','rts','cancelled'].includes(r.status));
    let changed=false;
+   for(const key of ['phone','regions'])if(entry[key]&&target[key]!==entry[key]){target[key]=entry[key];changed=true}
+   if(entry.notes&&!String(target.notes||'').includes(entry.notes)){target.notes=[target.notes,entry.notes].filter(Boolean).join('\n');changed=true}
+   if(entry.extra&&plate(target.plate)===entry.extra) {entry.extra=p;entry.plate=target.plate;p=plate(target.plate)}
+   if(entry.extra&&!String(target.notes||'').includes(entry.extra)){target.notes=[target.notes,'Outra placa: '+entry.extra].filter(Boolean).join('\n');changed=true}
    // A current assignment must keep its vehicle until the route is completed.
    if(!activeRoute&&(plate(target.plate)!==p||target.modal!==modal)){
     target.plate=p;target.modal=modal;delete target.pendingRosterVehicle;changed=true;
@@ -196,15 +201,17 @@ async function applyIncrementalRoster20261216(){
    if(matches.length!==1){if(matches.length>1)counts.ambiguous++;continue}
    const target=matches[0];
    if(state.routes.some(r=>r.driverId===target.id&&!['done','rts','cancelled'].includes(r.status))){counts.activeHeld++;continue}
+   if(claimed.has(target.id)){counts.ambiguous++;continue}
+   if(norm(name)==='italo silva mangueira de sousa'){target.plate='';delete target.pendingRosterVehicle}
    if(target.active){target.active=false;target.updatedAt=new Date().toISOString();counts.inactivated++}
   }
-  state.settings={...state.settings,incrementalRoster20261216:tag};
+  state.settings={...state.settings,incrementalRoster20261217:tag};
   Core.validate(state);
   const changes=Core.auditChanges(old,state);
   if(!changes.length)return;
   const revision=Number(q.rows[0].revision)+1;
   await c.query('UPDATE decargo_state SET revision=$1,state=$2::jsonb,updated_at=now() WHERE id=1',[revision,JSON.stringify(state)]);
-  await appendAudit(c,'maintenance','server',changes,revision,'incremental-roster-2026-12-16');
+  await appendAudit(c,'maintenance','server',changes,revision,'incremental-roster-2026-12-17');
   console.log('INCREMENTAL_ROSTER_APPLIED '+JSON.stringify({...counts,total:state.drivers.length,revision}));
  });
 }
@@ -259,4 +266,4 @@ async function applyPmAssignments20261216(){
 
 async function inspectDriverDuplicates(){const q=await pool.query('SELECT state FROM decargo_state WHERE id=1');if(!q.rowCount)return;const ds=q.rows[0].state.drivers||[];const tokens=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z ]/g,' ').split(/\s+/).filter(t=>t&&!['de','da','do','dos','das','e'].includes(t));const pairs=[];for(let i=0;i<ds.length;i++)for(let j=i+1;j<ds.length;j++){const a=ds[i],b=ds[j],x=tokens(a.name),y=tokens(b.name),short=x.length<=y.length?x:y,long=x.length<=y.length?y:x;if(short.length<2||short[0]!==long[0]||!short.every(t=>long.includes(t)))continue;pairs.push({a:a.name,b:b.name,samePlate:!!a.plate&&a.plate===b.plate,samePhone:!!a.phone&&a.phone===b.phone})}console.log('Driver duplicate review: '+JSON.stringify({total:ds.length,pairs}));}
 
-app.listen(Number(process.env.PORT)||10000,'0.0.0.0',()=>{console.log('DECARGO 2.2');setupAccounts().then(async active=>{console.log(active?'Contas DECARGO prontas':'Aguardando configuração administrativa; acesso anterior mantido');try{await mergeConfirmedDrivers()}catch(e){console.error('Confirmed driver merge failed:',e.message)}try{await reconcileHelpersOnce()}catch(e){console.error('Helper reconciliation skipped:',e.message)}try{await reconcilePreferencesOnce()}catch(e){console.error('Preferences reconciliation skipped:',e.message)}try{await applyAuthoritativeRoster()}catch(e){console.error('OFFICIAL_ROSTER_FAILED:',e.message)}try{await applyIncrementalRoster20261216()}catch(e){console.error('INCREMENTAL_ROSTER_FAILED:',e.message)}try{await applyPmAssignments20261216()}catch(e){console.error('PM_1612_ASSIGNMENTS_FAILED:',e.message)}try{await inspectDriverDuplicates()}catch(e){console.error('Driver duplicate review failed:',e.message)}}).catch(e=>console.error('Contas indisponíveis',e.code||'configuração'))});
+app.listen(Number(process.env.PORT)||10000,'0.0.0.0',()=>{console.log('DECARGO 2.2');setupAccounts().then(async active=>{console.log(active?'Contas DECARGO prontas':'Aguardando configuração administrativa; acesso anterior mantido');try{await mergeConfirmedDrivers()}catch(e){console.error('Confirmed driver merge failed:',e.message)}try{await reconcileHelpersOnce()}catch(e){console.error('Helper reconciliation skipped:',e.message)}try{await reconcilePreferencesOnce()}catch(e){console.error('Preferences reconciliation skipped:',e.message)}try{await applyAuthoritativeRoster()}catch(e){console.error('OFFICIAL_ROSTER_FAILED:',e.message)}try{await applyIncrementalRoster20261217()}catch(e){console.error('INCREMENTAL_ROSTER_FAILED:',e.message)}try{await applyPmAssignments20261216()}catch(e){console.error('PM_1612_ASSIGNMENTS_FAILED:',e.message)}try{await inspectDriverDuplicates()}catch(e){console.error('Driver duplicate review failed:',e.message)}}).catch(e=>console.error('Contas indisponíveis',e.code||'configuração'))});
