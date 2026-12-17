@@ -435,7 +435,7 @@ function confirmScaleImport(){
    const mapped=SyncCore.scaleRegions(r.regions,db.regions);if(!mapped.regionIds.length||mapped.unknown.length)issues.push(code+': região pendente — confira depois.');
    
    let rowStatus=status;let d=status==='vacant'?null:driver(r.driverId);if(!d){rowStatus='vacant';if(r.driverName)issues.push(code+': motorista '+r.driverName+' pendente.');}
-   if(d&&used.has(d.id)&&!historical){issues.push(code+': motorista repetido; importada sem atribuição.');d=null;rowStatus='vacant';}
+
    if(r.targetKind==='ambiguous')throw Error(code+': escolha a rota correspondente ou criar nova.');
    const exact=SyncCore.matchScaleRoute({...r,code,modal:''},db.routes,{date:ctx.date,shiftId:ctx.shift});
    let existing=r.targetId?get(db.routes,r.targetId):exact.kind==='code'?get(db.routes,exact.id):null;
