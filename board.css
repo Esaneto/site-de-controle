@@ -100,3 +100,19 @@ nav button.on{color:var(--bd-blue);background:color-mix(in srgb,var(--bd-blue) 9
  .board-open nav{top:50px}
  .board-open main{margin-left:max(238px,calc((100vw - 902px)/2))}
 }
+.bd-bar>button{white-space:nowrap;flex:none}
+@media(max-width:350px){
+ .bd-bar>button{padding-inline:6px;font-size:11px}
+ .bd-date{gap:0}
+ .bd-date button{width:25px;padding:0}
+ .bd-date input.date{font-size:12px;width:106px;max-width:35vw}
+ .bd-key{gap:7px}
+ .bd-counts button{font-size:10px}
+ .bd .bd-head{font-size:9px}
+}
+.bd-date .bd-calendar{margin:0;display:grid;position:relative;place-items:center;width:120px;min-width:0;height:34px;font-weight:720;font-size:14px;line-height:1;color:var(--text);cursor:pointer}
+.bd-calendar:focus-within{outline:2px solid var(--bd-blue);border-radius:5px}
+.bd .bd-calendar input.date{position:absolute;inset:0;width:100%;max-width:100%;height:100%;opacity:0;cursor:pointer}
+.bd-calendar input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;padding:0;margin:0}
+@media(max-width:650px){.bd-date .bd-calendar{width:99px;font-size:13px}}
+@media(max-width:350px){.bd-date .bd-calendar{width:86px;font-size:12px}}

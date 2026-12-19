@@ -20,7 +20,10 @@ const Board=(()=>{
  const marker=r=>r.boardMark?.status===r.status&&r.events.findLast(e=>e.kind==='status'||e.kind==='marcador')?.kind==='marcador'?r.boardMark.label:'';
  const stages=r=>marker(r)||labels[r.status]||st(r.status).name;
  const btn=(text,action,cls='',title=text)=>`<button type="button" class="${cls}" title="${esc(title)}" aria-label="${esc(title)}" onclick="${action}">${esc(text)}</button>`;
- const toolbar=()=>`<div class="bd-bar"><div class="bd-date">${btn('‹','moveOperationDate(-1)','','Dia anterior')}${dateControl()}${btn('›','moveOperationDate(1)','','Dia seguinte')}</div>
+ function boardDate(){
+  return `<label class="bd-calendar"><span>${esc(shortDate(date))}</span>${dateControl()}</label>`;
+ }
+ const toolbar=()=>`<div class="bd-bar"><div class="bd-date">${btn('‹','moveOperationDate(-1)','','Dia anterior')}${boardDate()}${btn('›','moveOperationDate(1)','','Dia seguinte')}</div>
  ${btn('+ Rota','Board.edit()','bd-new')}${btn('PDF','importPlan()','','Importar PDF')}${btn('•••','Board.more()','','Ações e cópia')}</div>`;
  function rows(){
   const routes=day(),used=new Set(routes.map(r=>r.driverId));
@@ -51,7 +54,7 @@ const Board=(()=>{
  function renderBoard(){
   const all=rows(),scope=view.scope,active=scope?all.filter(x=>!x.r||x.r.shiftId===scope):all;
   const types={assigned:x=>!!x.r?.driverId,gap:x=>x.gap,free:x=>x.free,late:x=>x.late};
-  const stats=[['assigned','Escaladas'],['gap','Gaps'],['free','Livres'],['late','Atrasos']].map(([k,t])=>`<button class="${view.kind===k?'active':''}" onclick="Board.set('kind','${view.kind===k?'':k}')"><b>${active.filter(types[k]).length}</b> ${t}</button>`).join('');
+  const stats=[['assigned','Escaladas'],['gap','Gaps'],['free','Livres'],['late','Atrasos']].map(([k,t])=>{const count=active.filter(types[k]).length;return `<button class="${view.kind===k?'active':''}" onclick="Board.set('kind','${view.kind===k?'':k}')"><b>${count}</b> ${count===1?t.slice(0,-1):t}</button>`}).join('');
   const list=active.filter(x=>(!view.kind||types[view.kind](x))&&(!view.modal||view.modal===x.m)&&(!view.group||x.d&&view.group===(x.partner?'partner':'fleet'))&&norm([x.name,x.d?.nick,x.plate,x.r?.code,x.r?city(x.r):'',cluster(x.r),x.m,x.state].join(' ')).includes(norm(view.q)));
   const orders={turn:'Turno',name:'Nome',free:'Livres',fleet:'Frota',partner:'Agregados',modal:'Modal',wave:'Onda',status:'Status',code:'Rota',stops:'Paradas',commercial:'Comerciais'};
   const score=x=>{
