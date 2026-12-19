@@ -95,7 +95,11 @@ def parse(data):
                 city = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .12<=x<.215 and top<=sy<bottom))
                 city = re.sub(r'[\x00-\x1f]', '', city)
                 neighborhoods = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .215<=x<.359 and top<=sy<bottom))
-                rows.append(dict(cityText=city,neighborhoodText=neighborhoods,driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1,plate=plate,externalDriverId=external_id))
+                def count(lo,hi,label):
+                    if official or not any(sy<pairs[0][0] and lo<=x<hi and re.match(label,compact(t)) for x,sy,t in spans): return None
+                    values=[t for x,sy,t in spans if lo<=x<hi and top<=sy<bottom and abs(sy-y)<=5]
+                    if len(values)==1 and re.fullmatch(r'\d{1,4}',values[0]): return int(values[0])
+                rows.append(dict(stops=count(.628,.668,'^PARAD'),commercial=count(.568,.600,'^COM$'),cityText=city,neighborhoodText=neighborhoods,driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1,plate=plate,externalDriverId=external_id))
     if expected and expected != len(rows): warnings.append(f'O PDF informa {expected} rotas, mas foram reconhecidas {len(rows)}. Confira as páginas.')
     result_meta=dict(expectedCount=expected or len(rows),pageCount=len(pages),pageCounts=page_counts)
     if not rows: return dict(rows=[],pages=pages,date=date,warnings=warnings,**result_meta)

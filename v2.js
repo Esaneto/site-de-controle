@@ -207,7 +207,7 @@ async function readPlanPDF(f){
 }
 function loadParsedPlan(preserveOpen=true){
  const p=planContext.parsed,cycle=String(sh(planContext.shift)?.name||planContext.shift).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1');
- planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:x.code||x.originalCode,originalCode:x.originalCode||'',newCode:x.code||x.originalCode,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',wave:x.wave||'',vaga:x.vaga||'',plate:x.plate||'',externalDriverId:x.externalDriverId||'',page:x.page||0,notes:x.notes||'',clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
+ planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:x.code||x.originalCode,originalCode:x.originalCode||'',newCode:x.code||x.originalCode,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',wave:x.wave||'',vaga:x.vaga||'',plate:x.plate||'',externalDriverId:x.externalDriverId||'',page:x.page||0,notes:x.notes||'',stops:x.stops,commercial:x.commercial,clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
  if(hasScaleDrivers())prepareScaleMatches();
  renderPlan(preserveOpen);
 }
@@ -358,6 +358,8 @@ function existingPlanningRoute(route,ctx=planContext){
 }
 function refreshPlanningFields(existing,row){
  const changes={};
+ if(row.stops!=null)changes.stops=row.stops;
+ if(row.commercial!=null)changes.commercial=row.commercial;
  if(row.cityText)changes.planCity=row.cityText;
  if(row.neighborhoodText)changes.planNeighborhoods=row.neighborhoodText;
  if(row.clusters?.length)changes.planClusters=row.clusters;
@@ -402,7 +404,7 @@ function confirmPlan(){
     if(!regionIds.includes(g.id))regionIds.push(g.id);
    }
    if(!regionIds.length)throw Error(code+': informe as cidades/regiões.');
-   const route={id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:r.vaga||'',wave:/^\d+$/.test(String(r.wave))?Number(r.wave):0,planPlate:r.plate||'',planNotes:r.notes||'',regionIds,regionNames:regionIds.map(reg),planCity:r.cityText||'',planNeighborhoods:r.neighborhoodText||'',planClusters:r.clusters||[],planModal:r.modal.trim(),planOriginalCode:r.originalCode||'',planNewCode:r.newCode||'',notes:'',driverId:'',driverName:'',driverNick:'',plate:'',modalName:'',status:'vacant',late:false,createdAt:now(),events:[]};
+   const route={id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:r.vaga||'',wave:/^\d+$/.test(String(r.wave))?Number(r.wave):0,planPlate:r.plate||'',planNotes:r.notes||'',regionIds,regionNames:regionIds.map(reg),planCity:r.cityText||'',planNeighborhoods:r.neighborhoodText||'',stops:r.stops??null,commercial:r.commercial??null,planClusters:r.clusters||[],planModal:r.modal.trim(),planOriginalCode:r.originalCode||'',planNewCode:r.newCode||'',notes:'',driverId:'',driverName:'',driverNick:'',plate:'',modalName:'',status:'vacant',late:false,createdAt:now(),events:[]};
    event(route,'importação planejamento','vacant');
    created.push(route);
   }
@@ -450,7 +452,7 @@ function confirmScaleImport(){
    }
    if(d&&!historical&&!eligible(d,ctx.date,existing?.id)){issues.push(code+': '+(restriction(d,ctx.date,existing?.id)||'Motorista indisponível')+'; sem atribuição.');d=null;rowStatus='vacant';}if(existing?.driverId&&!d){skipped++;continue}if(d)used.add(d.id);
    const route=existing||{id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:'',notes:'',late:false,createdAt:now(),events:[]};
-   if(!existing||!route.regionIds?.length){route.regionIds=mapped.regionIds;route.regionNames=mapped.regionIds.map(reg)}if(!route.planModal)route.planModal=r.modal.trim();if(!route.planRegionText)route.planRegionText=r.regionText||r.regions;if(r.cityText)route.planCity=r.cityText;if(r.neighborhoodText)route.planNeighborhoods=r.neighborhoodText;if(r.clusters?.length)route.planClusters=r.clusters;if(r.wave&&/^\d+$/.test(String(r.wave)))route.wave=Number(r.wave);if(r.vaga)route.vaga=r.vaga;if(r.plate)route.planPlate=r.plate;if(r.notes)route.planNotes=r.notes;
+   if(!existing||!route.regionIds?.length){route.regionIds=mapped.regionIds;route.regionNames=mapped.regionIds.map(reg)}if(!route.planModal)route.planModal=r.modal.trim();if(!route.planRegionText)route.planRegionText=r.regionText||r.regions;if(r.cityText)route.planCity=r.cityText;if(r.neighborhoodText)route.planNeighborhoods=r.neighborhoodText;if(r.stops!=null)route.stops=r.stops;if(r.commercial!=null)route.commercial=r.commercial;if(r.clusters?.length)route.planClusters=r.clusters;if(r.wave&&/^\d+$/.test(String(r.wave)))route.wave=Number(r.wave);if(r.vaga)route.vaga=r.vaga;if(r.plate)route.planPlate=r.plate;if(r.notes)route.planNotes=r.notes;
    Object.assign(route,{driverId:d?.id||'',driverName:d?.name||'',driverNick:d?.nick||'',plate:d?.plate||'',modalName:d?mod(d.modal):'',status:rowStatus});
    if(historical&&d){route.completedDate=ctx.date;route.completedAt=completedAt;route.completionTimeUnknown=!completedAt}
    event(route,'importação escala',r.driverName||'Sem motorista');event(route,'status',rowStatus);

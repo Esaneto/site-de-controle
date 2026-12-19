@@ -119,7 +119,14 @@ function parseDecargoPages(pages,regions){
    if(explicitPlate&&plateRaw&&plateRaw!=='-'&&plateRaw!=='—'&&!plate)warnings.push(r.code+': placa ilegível ('+plateRaw.slice(0,20)+').');
    const externalId=clean(items.filter(x=>x.x>=.755&&x.x<.85&&inBand(x)).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join(' ')).match(/\bID\s*(\d+)\b/i)?.[1]||'';
    const driverName=official?'':clean(items.filter(x=>x.x>=.755&&x.x<.85&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')).replace(/\bID\s*\d+\b/gi,'').replace(/^(?:[-—]+|não informado|sem motorista)$/i,'').trim();
-   result.push({...r,regionIds,modal,driverName,plate,externalDriverId:externalId,cityText,neighborhoodText,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
+   // Only use the numbered columns under the planning headers.
+   const count=(lo,hi,label)=>{
+    if(official||!items.some(x=>x.y>rows[0].y&&x.x>=lo&&x.x<hi&&label.test(compact(x.str))))return;
+    const cells=items.filter(x=>x.x>=lo&&x.x<hi&&inBand(x)&&Math.abs(x.y-r.y)<=5);
+    if(cells.length===1&&/^\d{1,4}$/.test(cells[0].str))return Number(cells[0].str);
+   };
+   const stops=count(.628,.668,/^PARAD/),commercial=count(.568,.6,/^COM$/);
+   result.push({...r,stops,commercial,regionIds,modal,driverName,plate,externalDriverId:externalId,cityText,neighborhoodText,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
   }
   const originalCount=lines.filter(l=>oldRx.test(compact(cell(l,official?.045:.008,official?.114:.065)))).length;if(originalCount>rows.length)warnings.push('Página '+(pi+1)+': '+(originalCount-rows.length)+' rotas sem correspondência.');
  }
@@ -176,6 +183,10 @@ function comparePlanReaders(primary,secondary){
    }
   }
   if((!row.regionIds||!row.regionIds.length)&&same.regionIds?.length)row.regionIds=[...same.regionIds];
+  for(const k of ['stops','commercial']){
+   if(row[k]==null)row[k]=same[k];
+   else if(same[k]!=null&&same[k]!==row[k]){delete row[k];warn('Rota '+row.code+': confira paradas e comerciais.')}
+  }
   if((!row.clusters||!row.clusters.length)&&same.clusters?.length)row.clusters=[...same.clusters];
  }
  if(mismatched)warn('Os leitores discordaram em '+mismatched+' campo(s), incluindo destinos, veículos ou placas. Revise os campos sinalizados antes de importar.');
