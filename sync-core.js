@@ -29,6 +29,164 @@
   const settings={};for(const k of new Set([...Object.keys(base.settings||{}),...Object.keys(local.settings||{}),...Object.keys(remote.settings||{})])){const x=choose('settings:'+k,base.settings?.[k],local.settings?.[k],remote.settings?.[k],'Configuração · '+k);if(x!==undefined)settings[k]=x}result.settings=settings;
   result.backupLog=local.backupLog||[];result.updatedAt=new Date().toISOString();return {state:result,conflicts};
  }
+
+ // Versions compare by corrected edit time and then by a stable operation id.
+ // A new record needs just one default version. Removed records keep a tombstone.
+ const later=(a='',b='')=>a>b?a:b;
+ const version=(ms,id)=>String(Math.trunc(ms)).padStart(13,'0')+':'+String(id).slice(-12);
+ const assignment=['driverId','driverName','driverNick','plate','modalName'];
+ const progress=['status','boardMark','late','completedAt'];
+ const fieldsOf=(...objects)=>new Set(objects.flatMap(o=>Object.keys(o||{})));
+ const keyOf=(type,id)=>type+':'+id;
+ function recordEdits(before,changes,stamp){
+  const clocks=clone(before?._edits||{});
+  for(const c of changes){
+   if(c.entity==='backup')continue;
+   const key=keyOf(c.entity,c.id);
+   if(c.entity==='settings'){clocks[key]={value:stamp};continue}
+   if(!c.after){clocks[key]={'-':stamp};continue}
+   if(!c.before){clocks[key]={'+':stamp};continue}
+   const row=clocks[key]??={};
+   const fields=new Set(c.fields);
+   if(c.entity==='routes'){
+    if(fields.has('driverId'))for(const f of [...assignment,...progress])fields.add(f);
+    if(fields.has('regionIds'))for(const f of ['regionNames','planClusters'])fields.add(f);
+    if(fields.has('shiftId'))fields.add('shiftName');
+    // Explicitly marking an existing status again is a fresh verification.
+    const newEvents=c.after.events?.slice(c.before.events?.length||0)||[];
+    if(newEvents.some(e=>e.kind==='status'))fields.add('status');
+    if(fields.has('status')||fields.has('boardMark')){fields.add('status');fields.add('boardMark')}
+   }
+   for(const f of fields)if(!['id','events','updatedAt','__proto__'].includes(f))row[f]=stamp;
+   if(!Object.keys(row).length)delete clocks[key];
+  }
+  return clocks;
+ }
+ function joinEvents(a=[],b=[]){
+  if(equal(a,b))return a;
+  const byEvent=new Map();
+  for(const e of [...a,...b])byEvent.set(canonical(e),e);
+  return [...byEvent.values()].sort((x,y)=>String(x.at||'').localeCompare(String(y.at||'')));
+ }
+ function combineVersions(left={},right={}){
+  const out=clone(right);
+  for(const [key,row] of Object.entries(left)){
+   if(!key.includes(':'))continue;
+   const dest=out[key]??={};
+   for(const [f,t] of Object.entries(row))if(f!=='__proto__'&&typeof t==='string')dest[f]=later(t,dest[f]);
+  }
+  return out;
+ }
+ function mergeTimed(base,local,remote){
+  if(equal(clean(base),clean(local))){
+   const state=clone(remote);state.backupLog=local.backupLog||[];
+   return {state,conflicts:[]};
+  }
+  const result=clone(remote),lc=local._edits||{},rc=remote._edits||{};
+  result._edits=combineVersions(lc,rc);
+  const clocks=result._edits;
+  function row(key,b,l,r,type){
+   const left=lc[key]||{},right=rc[key]||{},combined=clocks[key]||{};
+   if(combined['-']&&combined['-']>=(combined['+']||''))return;
+   if(!l||!r){
+    if(b&&!combined['+'])return;
+    return clone(l||r);
+   }
+   if(equal(l,r))return clone(r);
+   const out={};
+   const newer=f=>{
+    const a=later(left[f],left['+']),z=later(right[f],right['+']);
+    if(a!==z)return a>z;
+    if(equal(l[f],b?.[f]))return false;
+    if(equal(r[f],b?.[f]))return true;
+    // Untimed data can only predate the upgrade.
+    return (l.updatedAt||'')>(r.updatedAt||'');
+   };
+   const reassigned=type==='routes'&&l.driverId!==r.driverId;
+   for(const f of fieldsOf(l,r)){
+    if(f==='__proto__')continue;
+    if(f==='events'&&type==='routes'){out.events=joinEvents(l.events,r.events);continue}
+    if(f==='updatedAt'){out[f]=later(l[f],r[f]);continue}
+    // Never carry the old driver's departure over to a replacement.
+    const linked=reassigned&&(assignment.includes(f)||progress.includes(f));
+    const source=newer(linked?'driverId':f)?l:r;
+    if(source[f]!==undefined)out[f]=clone(source[f]);
+   }
+   return out;
+  }
+  for(const k of collections){
+   const index=data=>new Map((data[k]||[]).map(x=>[x.id,x]));
+   const bm=index(base),lm=index(local),rm=index(remote);
+   result[k]=[];
+   for(const id of new Set([...rm.keys(),...lm.keys()])){
+    const x=row(keyOf(k,id),bm.get(id),lm.get(id),rm.get(id),k);
+    if(x)result[k].push(x);
+   }
+  }
+  result.settings={};
+  for(const id of fieldsOf(local.settings,remote.settings)){
+   if(id==='__proto__')continue;
+   const key=keyOf('settings',id),a=lc[key]?.value||'',b=rc[key]?.value||'';
+   const useLocal=a!==b?a>b:!equal(base.settings?.[id],local.settings[id])&&equal(base.settings?.[id],remote.settings[id]);
+   const value=(useLocal?local:remote).settings[id];
+   if(value!==undefined)result.settings[id]=clone(value);
+  }
+  reconcileLinks(result,base);
+  result.backupLog=local.backupLog||[];
+  result.updatedAt=later(local.updatedAt,remote.updatedAt);
+  return {state:result,conflicts:[]};
+ }
+ function reconcileLinks(result,base){
+  const clocks=result._edits;
+  const when=(type,id,f)=>{const c=clocks[keyOf(type,id)]||{};return c[f]||c['+']||c['-']||''};
+  const previousRoutes=new Map(base.routes.map(r=>[r.id,r]));
+  const retired=new Set(base.drivers.filter(d=>d.rosterRetired).map(d=>d.id));
+  const drivers=new Map(result.drivers.map(d=>[d.id,d])),off=new Map(),codes=new Map(),used=new Map();
+  const latest=(type,x)=>Object.values(clocks[keyOf(type,x.id)]||{}).reduce((a,b)=>later(a,b),'');
+  const rank=(a,b)=>a===b?0:a>b?-1:1;
+  // Two devices may independently enter the same shift/route under different ids.
+  // Keep the other entry in history, without counting it as another trip.
+  const ranked=result.routes.filter(r=>r.status!=='cancelled').sort((a,b)=>
+   rank(when('routes',a.id,'driverId'),when('routes',b.id,'driverId'))||rank(latest('routes',a),latest('routes',b))||rank(a.id,b.id));
+  const ordered=result.folgas.slice().sort((a,b)=>rank(latest('folgas',a),latest('folgas',b))||rank(a.id,b.id));
+  const keep=new Set(ordered.filter(f=>{
+   const key=f.driverId+'|'+f.date,win=off.get(key);
+   if(!win){off.set(key,f);return true}
+   clocks['folgas:'+f.id]={'-':latest('folgas',win)||version(Date.now(),'duplicate')};return false;
+  }).map(f=>f.id));
+  result.folgas=result.folgas.filter(f=>keep.has(f.id));
+  function adjust(r,patch,detail,stamp){
+   const c=clocks['routes:'+r.id]??={};
+   const cause=later(stamp,latest('routes',r));
+   const t=cause?version(Number(cause.slice(0,13))+1,'sync'):version(Date.now(),'sync');
+   for(const k of Object.keys(patch))c[k]=t;
+   const at=new Date(Number(t.slice(0,13))).toISOString();
+   r.events.push({at,kind:'sincronização',detail,driverId:r.driverId});
+   Object.assign(r,patch,{updatedAt:at});
+  }
+  for(const r of ranked){
+   const code=r.date+'|'+r.shiftId+'|'+norm(r.code);
+   if(r.code&&codes.has(code)){
+    const win=codes.get(code);
+    adjust(r,{status:'cancelled'},'Entrada duplicada · prevaleceu '+(win.driverName||'gap'),latest('routes',win));
+    continue;
+   }
+   if(r.code)codes.set(code,r);
+   if(!r.driverId||terminal(r.status))continue;
+   const d=drivers.get(r.driverId),leave=off.get(r.driverId+'|'+r.date),p=plate(d?.plate),other=p&&used.get(p);
+   const newlyRetired=d?.rosterRetired&&(!retired.has(d.id)||previousRoutes.get(r.id)?.driverId!==d.id);
+   if(!d||!d.active||newlyRetired||d.blocked||leave||other&&other.driverId!==r.driverId){
+    const why=leave?'folga':!d||!d.active||d.rosterRetired?'desligado':d.blocked?'veículo bloqueado':'placa em uso';
+    const t=leave?latest('folgas',leave):other?latest('routes',other):latest('drivers',{id:r.driverId});
+    adjust(r,{driverId:'',driverName:'',driverNick:'',plate:'',modalName:'',status:'vacant',boardMark:null,late:false},
+     (r.driverName||r.driverId)+' · '+why+' · rota aberta para nova atribuição',t);
+    continue;
+   }
+   if(p)used.set(p,r);
+   if(plate(r.plate??d.plate)!==p)adjust(r,{plate:d.plate||''},'Placa atualizada conforme cadastro',when('drivers',d.id,'plate'));
+  }
+ }
+
  const aliases=[['g1','campos dos goytacazes','campos'],['g2','guarus'],['g3','sao joao da barra','sjb'],['g4','sao francisco do itabapoana','sao francisco','sfi'],['g5','sao fidelis'],['g6','cardoso moreira'],['g7','italva'],['g8','cambuci'],['g9','itaocara'],['g10','baixada'],['g11','ururai'],['g12','morro do coco'],['g13','santo antonio de padua'],['g14','volta grande'],['g15','carapebus'],['g16','quissama'],['g17','conceicao de macabu'],['g18','macae']];
  function parsePlan(lines,regions){
  const known=new Set(regions.map(r=>r.id)),result=[],byCode=new Map();let row=null,columns=null;
@@ -355,5 +513,5 @@ function auditChanges(before,after){
  if(!equal(before?.backupLog,after?.backupLog)&&after?.backupLog?.length>(before?.backupLog?.length||0))list.push({entity:'backup',id:'backup',label:'Importação de backup',action:'Importação',fields:[],before:null,after:sanitize(after.backupLog.slice(before?.backupLog?.length||0))});
  return list;
 }
- return {auditChanges,validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,comparePlanReaders,scaleRegions,matchScaleDriver,matchScaleRoute,rowsFromTextItems,terminal,collections};
+ return {auditChanges,recordEdits,version,combineVersions,mergeTimed,validate,merge,clean,equal,parsePlan,parseDecargoPages,parseScalePages,comparePlanReaders,scaleRegions,matchScaleDriver,matchScaleRoute,rowsFromTextItems,terminal,collections};
 });

@@ -8,6 +8,38 @@ const AUDIT_KEY=KEY+'.auditQueue3',AUDIT_CACHE=KEY+'.auditCache3';
 let auditQueue=[],auditCache=[],auditNext=null,auditLoading=false,auditError='',auditView=false;
 try{auditQueue=JSON.parse(localStorage.getItem(AUDIT_KEY)||'[]');if(!Array.isArray(auditQueue))auditQueue=[]}catch{}
 try{auditCache=JSON.parse(localStorage.getItem(AUDIT_CACHE)||'[]');if(!Array.isArray(auditCache))auditCache=[]}catch{}
+// Keep the measured offset across offline restarts. While this tab remains
+// open, a monotonic timer protects edits from manual wall-clock changes.
+let serverAnchor=null,lastWrite=0,rerunSync=false,dirtyAtStart=true;
+function sampleClock(ms,start){
+ if(!Number.isFinite(ms))return;
+ const end=performance.now(),rtt=end-start;
+ if(rtt>4000)return;
+ const t=ms+rtt/2;
+ serverAnchor={t,at:end,wall:Date.now()};
+ const offset=Math.round(t-serverAnchor.wall);
+ if(!Number.isFinite(syncConfig.clockOffset)||Math.abs(syncConfig.clockOffset-offset)>600){
+  syncConfig.clockOffset=offset;saveSyncConfig();
+ }
+}
+function editTime(){
+ const wall=Date.now();
+ let t=wall+(syncConfig.clockOffset||0);
+ if(serverAnchor){
+  const elapsed=performance.now()-serverAnchor.at;
+  // Some phones stop their monotonic timer while asleep.
+  if(wall-serverAnchor.wall-elapsed<60000)t=serverAnchor.t+elapsed;
+ }
+ lastWrite=Math.max(lastWrite+1,Math.round(t));
+ return lastWrite;
+}
+// Old versions already saved an audit time with each local batch.
+for(const e of auditQueue){
+ if(!e.timed&&Array.isArray(e.changes)&&Number.isFinite(Date.parse(e.at))){
+  const edits=SyncCore.recordEdits({},e.changes,SyncCore.version(Date.parse(e.at),e.id));
+  db._edits=SyncCore.combineVersions(edits,db._edits);
+ }
+}
 let auditBaseline=clone(db);
 const originalPersist=persist;
 const oldPersist=function(){const ok=originalPersist();if(ok)auditBaseline=clone(db);return ok};
@@ -20,10 +52,13 @@ persist=function(){
  const changes=SyncCore.auditChanges(auditBaseline,db),previous=auditQueue;
  if(changes.length){
   if(!isAuthorized()||ownerMismatch()){toast('Entre com a conta responsável pelas alterações pendentes.');return false}
-  const next=[...auditQueue,{id:uid(),at:now(),actor:auditActor(),changes}];
+  const id=uid(),ms=editTime();
+  const next=[...auditQueue,{id,at:new Date(ms).toISOString(),timed:true,actor:auditActor(),changes}];
   if(!saveAuditQueue(next)){toast('Armazenamento da auditoria cheio. Sincronize antes de continuar.');return false}
+  db._edits=SyncCore.recordEdits(auditBaseline,changes,SyncCore.version(ms,id));
+  syncConflict=null;
  }
- const ok=oldPersist();if(ok)queueSync();else if(changes.length)saveAuditQueue(previous);return ok
+ const ok=oldPersist();if(ok)queueSync();else if(changes.length){saveAuditQueue(previous);db._edits=auditBaseline._edits}return ok
 };
 const priorEvent=event;
 event=function(r,kind,detail=''){priorEvent(r,kind,detail);const e=r.events[r.events.length-1];e.actor=auditActor()};
@@ -48,7 +83,7 @@ renderHistory=function(){return auditView?renderAudit():oldRenderHistory().repla
 
 function saveSyncConfig(){try{localStorage.setItem(SYNC_KEY,JSON.stringify(syncConfig));return true}catch{syncState='error';syncMessage='Não foi possível salvar a referência de sincronização. Exporte o backup.';syncIndicator();return false}}
 function syncIndicator(){const el=$('syncIndicator');if(!el)return;const offline=!navigator.onLine;const labels={local:'● Somente local',pending:'● Alterações pendentes',bootstrap:'● Base não iniciada',syncing:'↻ Sincronizando',synced:'● Sincronizado',conflict:'⚠ Conflito',error:'⚠ Não sincronizado'};el.textContent=offline?'● Offline · salvo localmente':!isAuthorized()?'● Entrar':labels[syncState]||labels.local;el.style.color=offline?'#fde68a':syncState==='synced'?'#86efac':syncState==='conflict'||syncState==='error'?'#fca5a5':'#dbeafe';el.title=syncMessage||el.textContent}
-function queueSync(){if(!isAuthorized())return;if(syncState!=='conflict'&&syncState!=='bootstrap'){syncState='pending';syncIndicator()}clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncTick(),700)}
+function queueSync(){if(!isAuthorized())return;if(syncState!=='conflict'&&syncState!=='bootstrap'){syncState='pending';syncIndicator()}clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncTick(),220)}
 let loginBusy=false,legacyMode=!!syncConfig.key&&!/^usr_[a-f0-9]{64}$|^dev_/.test(syncConfig.key),modeBusy=false;
 function isAuthorized(){return (/^usr_[a-f0-9]{64}$/.test(syncConfig.key||'')&&!!syncConfig.account?.username)||(legacyMode&&!!syncConfig.key&&!/^usr_|^dev_/.test(syncConfig.key))}
 function isAdmin(){return isAuthorized()&&syncConfig.account?.username==='decargo'&&syncConfig.account.role==='admin'}
@@ -68,7 +103,7 @@ function invalidateLogin(message){syncConfig.key='';delete syncConfig.account;sa
 async function loginAccount(){if(loginBusy)return;const u=val('loginUser').trim(),p=val('loginPass'),err=$('loginError');if(!navigator.onLine){err.textContent='Conecte-se à internet para entrar pela primeira vez.';return}loginBusy=true;const btn=$('decargoLoginForm').querySelector('button');btn.disabled=true;btn.textContent='Entrando…';
  try{const data=await accountAPI('login','POST',{username:u,password:p},'');if(auditQueue.some(e=>e.actor!==data.username))throw Error('Há alterações pendentes de outra conta neste aparelho. Entre com a conta original para sincronizá-las.');syncConfig.key=data.token;syncConfig.account={username:data.username,role:data.role};if(!saveSyncConfig()){syncConfig.key='';delete syncConfig.account;throw Error('Não foi possível guardar a sessão no aparelho.')}unlockScreen();syncMessage='';syncState='pending';syncIndicator();syncTick(true)}catch(e){err.textContent=e.message;btn.disabled=false;btn.textContent='Entrar'}finally{loginBusy=false}
 }
-function openSync(){if(!isAuthorized())return loginScreen();let html='<p><strong>'+esc(syncConfig.account?.username||'Acesso anterior')+'</strong> · '+(isAdmin()?'Administrador':'Operador')+'</p><p class="muted">'+esc(syncMessage||'Sessão salva neste aparelho. As alterações são sincronizadas quando houver internet.')+'</p>'+(syncState==='bootstrap'&&(db.drivers.length||db.routes.length)?'<button class="menuaction" onclick="closeSheet();syncTick(true,true)">Publicar base inicial</button>':'<button class="menuaction" onclick="closeSheet();syncTick(true)">Sincronizar agora</button>')+(syncConflict?'<button class="menuaction" onclick="openConflict()">Resolver conflito</button>':'')+(isAdmin()?'<button class="primary" onclick="manageOperators()">Gerenciar operadores</button>':'')+'<button class="menuaction" onclick="openMeliMonitor()">📊 Monitoramento MELI</button>'+(legacyMode?'':'<button class="menuaction" onclick="passwordSheet()">Alterar minha senha</button>')+'<button class="menuaction" onclick="exportBackup()">Exportar backup local</button><button class="menuaction danger" onclick="logoutAccount()">Sair da conta</button><div id="err" class="error"></div>';show('Minha conta',html)}
+function openSync(){if(!isAuthorized())return loginScreen();let html='<p><strong>'+esc(syncConfig.account?.username||'Acesso anterior')+'</strong> · '+(isAdmin()?'Administrador':'Operador')+'</p><p class="muted">'+esc(syncMessage||'Sincronização automática. Vale a última edição de cada campo, mesmo se feita offline. Com o site aberto, as novidades são verificadas a cada 2 segundos.')+'</p>'+(syncState==='bootstrap'&&(db.drivers.length||db.routes.length)?'<button class="menuaction" onclick="closeSheet();syncTick(true,true)">Publicar base inicial</button>':'<button class="menuaction" onclick="closeSheet();syncTick(true)">Sincronizar agora</button>')+(syncConflict?'<button class="menuaction" onclick="openConflict()">Resolver conflito</button>':'')+(isAdmin()?'<button class="primary" onclick="manageOperators()">Gerenciar operadores</button>':'')+'<button class="menuaction" onclick="openMeliMonitor()">📊 Monitoramento MELI</button>'+(legacyMode?'':'<button class="menuaction" onclick="passwordSheet()">Alterar minha senha</button>')+'<button class="menuaction" onclick="exportBackup()">Exportar backup local</button><button class="menuaction danger" onclick="logoutAccount()">Sair da conta</button><div id="err" class="error"></div>';show('Minha conta',html)}
 async function logoutAccount(){if(!navigator.onLine)return error('Conecte-se à internet para sair da conta com segurança.');if(syncBusy)return error('Aguarde a sincronização atual.');if(auditQueue.length){await syncTick(true);if(auditQueue.length)return error('Sincronize as alterações pendentes antes de sair.')}if(!confirm('Sair desta conta? As alterações locais serão mantidas neste aparelho.'))return;try{await accountAPI('logout','POST');invalidateLogin('Sessão encerrada.')}catch(e){if(e.status===401)invalidateLogin('Sessão encerrada.');else error(e.message)}}
 async function manageOperators(){if(!isAdmin())return;try{const data=await accountAPI('operators');show('Operadores','<p class="muted">Somente a conta decargo pode criar e gerenciar operadores.</p>'+field('newOperator','Novo usuário','','text')+field('newOperatorPass','Senha inicial (mín. 8 caracteres)','','password')+'<button class="primary" onclick="createOperator()">Criar operador</button>'+data.users.map(u=>'<div class="card" style="padding:10px;margin:8px 0"><strong>'+esc(u.username)+'</strong><p class="muted">'+(u.role==='admin'?'Administrador':u.active?'Operador ativo':'Operador bloqueado')+'</p>'+(u.role==='operator'?'<button class="menuaction" onclick="resetOperator(\''+esc(u.username)+'\')">Redefinir senha</button><button class="menuaction" onclick="toggleOperator(\''+esc(u.username)+'\','+(!u.active)+')">'+(u.active?'Bloquear':'Reativar')+'</button>':'')+'</div>').join('')+'<button class="menuaction" onclick="openSync()">Voltar</button><div id="err" class="error"></div>')}catch(e){error(e.message)}}
 async function createOperator(){try{await accountAPI('operators','POST',{username:val('newOperator'),password:val('newOperatorPass')});toast('Operador criado');await manageOperators()}catch(e){error(e.message)}}
@@ -80,18 +115,44 @@ async function saveMyPassword(){try{if(auditQueue.length){await syncTick(true);i
 async function loginLegacy(){const token=val('legacyAccess');if(!navigator.onLine)return error('Conecte-se à internet.');try{await accountAPI('account','GET',null,token);syncConfig.key=token;syncConfig.account={username:'legacy',role:'operator'};saveSyncConfig();unlockScreen();syncTick(true)}catch(e){$('loginError').textContent=e.message}}
 async function checkLoginMode(){if(modeBusy||!navigator.onLine)return;modeBusy=true;try{const data=await accountAPI('login-mode','GET',null,'');const before=legacyMode;legacyMode=data.mode==='legacy';if(before&&!legacyMode&&syncConfig.key&&!/^usr_/.test(syncConfig.key)){invalidateLogin('Contas individuais ativadas. Entre com seu usuário.')}else if(!isAuthorized()&&(before!==legacyMode||!$('loginScreen')))loginScreen();if(isAuthorized())syncTick()}catch{}finally{modeBusy=false}}
 function accessTick(){if(!isAuthorized()||legacyMode)checkLoginMode();if(isAuthorized())syncTick()}
-function canApply(force){return force||(!$('dialog').innerHTML&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))}
-async function apiSync(method,body,key,since=0){if(method==='PUT'){if(ownerMismatch())throw Error('Alterações pendentes pertencem a outra conta.');body={...body,journal:pendingJournal().map(({id,at,changes})=>({id,at,changes}))}}const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);try{const response=await fetch('/api/sync'+(method==='GET'&&since?'?since='+encodeURIComponent(since):''),{method,headers:{Authorization:'Bearer '+key,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store',signal:controller.signal});let data;try{data=await response.json()}catch{throw Error('Servidor de sincronização indisponível.')}if(!response.ok){let e=Error(data.error||'Falha de sincronização.');e.status=response.status;throw e}if(method==='PUT'&&key===syncConfig.key)ackAudit(data.auditAck);return data}finally{clearTimeout(timer)}}
+function canApply(force){return force||(!$('dialog').innerHTML&&(document.activeElement?.id==='bdQ'||!!document.activeElement?.closest?.('.bd')||!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)))}
+async function apiSync(method,body,key,since=0){const start=performance.now();if(method==='PUT'){if(ownerMismatch())throw Error('Alterações pendentes pertencem a outra conta.');body={...body,editsV2:true,journal:pendingJournal().map(({id,at,changes})=>({id,at,changes}))}}const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);try{const response=await fetch('/api/sync'+(method==='GET'&&since?'?since='+encodeURIComponent(since):''),{method,headers:{Authorization:'Bearer '+key,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store',signal:controller.signal});let data;try{data=await response.json()}catch{throw Error('Servidor de sincronização indisponível.')}if(!response.ok){let e=Error(data.error||'Falha de sincronização.');e.status=response.status;throw e}if(key===syncConfig.key)sampleClock(data.serverNow,start);if(method==='PUT'&&key===syncConfig.key)ackAudit(data.auditAck);return data}finally{clearTimeout(timer)}}
 function setConflict(remote,base,snapshot,conflicts,message){syncConflict={remote,base,snapshot,conflicts,message};syncChoices={};syncState='conflict';syncMessage=message||'Alterações concorrentes aguardam conferência.';syncIndicator();if(canApply(false))toast('Conflito de sincronização. Toque no indicador para conferir.')}
 function setBase(base,revision){syncConfig.base=base;syncConfig.revision=revision;return saveSyncConfig()}
-function applySynced(remote,localSnapshot,key){if(syncConfig.key!==key)return false;const newer=SyncCore.merge(localSnapshot,db,remote.state);if(newer.conflicts.length){setConflict(remote,localSnapshot,clone(db),newer.conflicts,'Novas alterações durante a sincronização.');return false}try{SyncCore.validate(newer.state)}catch(e){setConflict(remote,localSnapshot,clone(db),[],e.message);return false}const changed=!SyncCore.equal(SyncCore.clean(newer.state),SyncCore.clean(db));if(changed){if(!canApply(false)){syncState='pending';syncIndicator();return false}const old=db;db=newer.state;if(!oldPersist()){db=old;syncState='error';return false}if(!db.shifts.some(s=>s.id===shift&&!s.inactive))shift=db.shifts.find(s=>!s.inactive).id;render()}if(!setBase(remote.state,remote.revision))return false;syncConflict=null;syncState=SyncCore.equal(SyncCore.clean(db),SyncCore.clean(remote.state))&&!auditQueue.length?'synced':'pending';syncMessage='';syncIndicator();return true}
+function applySynced(remote,localSnapshot,key){
+ if(syncConfig.key!==key)return false;
+ const newer=SyncCore.mergeTimed(localSnapshot,db,remote.state);
+ try{SyncCore.validate(newer.state)}catch(e){setConflict(remote,localSnapshot,clone(db),[],e.message);return false}
+ const changed=!SyncCore.equal(SyncCore.clean(newer.state),SyncCore.clean(db));
+ if(changed){
+  // Do not replace an editor or use its unfinished fields as saved data.
+  if(!canApply(false)){syncState='pending';syncIndicator();return false}
+  const old=db,focused=document.activeElement?.id==='bdQ',cursor=focused?$('bdQ').selectionStart:0;
+  db=newer.state;
+  if(!oldPersist()){db=old;syncState='error';return false}
+  if(!db.shifts.some(s=>s.id===shift&&!s.inactive))shift=db.shifts.find(s=>!s.inactive).id;
+  render();
+  if(focused&&$('bdQ')){$('bdQ').focus({preventScroll:true});$('bdQ').setSelectionRange(cursor,cursor)}
+ }
+ if(!setBase(remote.state,remote.revision))return false;
+ dirtyAtStart=false;
+ syncConflict=null;
+ syncState=SyncCore.equal(SyncCore.clean(db),SyncCore.clean(remote.state))&&!auditQueue.length?'synced':'pending';
+ if(syncState==='pending')rerunSync=true;
+ syncMessage='';syncIndicator();return true
+}
 async function syncTick(force=false,publishInitial=false){
- if(syncBusy||!isAuthorized()||!navigator.onLine||location.protocol==='file:'){syncIndicator();return}
- if(ownerMismatch()){syncState='error';syncMessage='Alterações pendentes pertencem a outra conta.';syncIndicator();return}if(syncConflict&&!force)return;
- if(!canApply(force))return;
- syncBusy=true;const key=syncConfig.key;if(syncState!=='bootstrap')syncState='syncing';syncIndicator();
+ if(syncBusy){if(auditQueue.length)rerunSync=true;return}
+ if(!isAuthorized()||!navigator.onLine||location.protocol==='file:'){syncIndicator();return}
+ if(ownerMismatch()){syncState='error';syncMessage='Alterações pendentes pertencem a outra conta.';syncIndicator();return}if(syncConflict&&!force&&syncConflict.remote?.state==null)return;
+ if(!canApply(force)&&!auditQueue.length)return;
+ syncBusy=true;const key=syncConfig.key;if(!['bootstrap','synced','conflict'].includes(syncState))syncState='syncing';syncIndicator();
  try{
-  let remote=await apiSync('GET',null,key,syncConfig.base?syncConfig.revision:0);if(syncConfig.key!==key)return;if(remote.unchanged){if(!syncConfig.base)remote=await apiSync('GET',null,key);else remote={revision:remote.revision,state:syncConfig.base}}
+  const waiting=syncConflict&&!force;
+  let remote=await apiSync('GET',null,key,waiting?syncConflict.remote.revision:syncConfig.base?syncConfig.revision:0);
+  if(syncConfig.key!==key)return;
+  if(waiting&&remote.unchanged){syncState='conflict';return}
+  if(remote.unchanged){if(!dirtyAtStart&&!auditQueue.length&&syncConfig.base&&syncState==='synced')return;if(!syncConfig.base)remote=await apiSync('GET',null,key);else remote={revision:remote.revision,state:syncConfig.base}}
   const snapshot=clone(db),base=syncConfig.base||initial();
   if(!remote.state){
    if(syncConfig.base){setConflict(remote,base,snapshot,[],'O banco compartilhado está vazio. Não será sobrescrito automaticamente.');return}
@@ -103,17 +164,23 @@ async function syncTick(force=false,publishInitial=false){
    SyncCore.validate(snapshot);const ack=await apiSync('PUT',{revision:0,state:snapshot},key);applySynced(ack,snapshot,key);return
   }
   SyncCore.validate(remote.state);
-  let m=SyncCore.merge(base,snapshot,remote.state);
+  let m=SyncCore.mergeTimed(base,snapshot,remote.state);
   if(m.conflicts.length){setConflict(remote,base,snapshot,m.conflicts);return}
   try{SyncCore.validate(m.state)}catch(e){setConflict(remote,base,snapshot,[],e.message);return}
   if(SyncCore.equal(SyncCore.clean(m.state),SyncCore.clean(remote.state))&&!pendingJournal().length){applySynced(remote,snapshot,key);return}
   const ack=await apiSync('PUT',{revision:remote.revision,state:m.state},key);applySynced(ack,snapshot,key)
- }catch(e){if(e.status===409){syncState='pending';syncMessage='Outra alteração foi recebida. Nova tentativa automática.'}else{if(e.status===401){legacyMode=false;invalidateLogin(e.message);checkLoginMode();return}syncState='error';syncMessage=e.message||'Não foi possível sincronizar.'}}finally{syncBusy=false;syncIndicator()}
+ }catch(e){if(e.status===409){rerunSync=true;syncState='pending';syncMessage='Outra alteração foi recebida. Nova tentativa automática.'}else{if(e.status===401){legacyMode=false;invalidateLogin(e.message);checkLoginMode();return}syncState='error';syncMessage=e.message||'Não foi possível sincronizar.'}}finally{
+  syncBusy=false;syncIndicator();
+  if(rerunSync){rerunSync=false;clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncTick(),160+Math.random()*240)}
+ }
 }
 function openConflict(){if(!syncConflict)return openSync();const c=syncConflict;show('Conferir alterações', '<p class="notice warning">'+esc(c.message)+'</p><p class="muted">Nada foi apagado. Confira os registros abaixo ou ajuste as rotas locais e tente novamente.</p>'+c.conflicts.map(x=>'<label>'+esc(x.label)+'</label><select data-sync-key="'+esc(x.key)+'" onchange="syncChoices[this.dataset.syncKey]=this.value"><option value="">Escolher versão</option><option value="local">Manter deste aparelho</option><option value="remote">Usar compartilhada</option></select>').join('')+(c.conflicts.length?'<button class="primary" onclick="resolveConflict()">Confirmar escolhas</button>':'')+'<button class="menuaction" onclick="syncConflict=null;closeSheet();syncTick(true)">↻ Tentar novamente após corrigir</button><button class="menuaction" onclick="exportBackup()">💾 Exportar alterações locais</button>'+(c.remote.state?'<button class="menuaction danger" onclick="acceptShared()">Guardar cópia local e usar base compartilhada</button>':'')+'<div id="err" class="error"></div>')}
 async function resolveConflict(){const c=syncConflict;if(!c||syncBusy)return;if(!c.remote.state)return error('Base compartilhada vazia.');if(c.conflicts.some(x=>!syncChoices[x.key]))return error('Escolha a versão de todos os registros.');const snap=clone(db);if(!SyncCore.equal(SyncCore.clean(snap),SyncCore.clean(c.snapshot)))return error('Dados locais mudaram. Tente novamente.');const m=SyncCore.merge(c.base,snap,c.remote.state,syncChoices);if(m.conflicts.length)return error('Ainda existem conflitos.');try{SyncCore.validate(m.state)}catch(e){return error(e.message)}if(!storePrevious(snap))return error('Não foi possível guardar a cópia local.');syncBusy=true;const key=syncConfig.key;try{const ack=await apiSync('PUT',{revision:c.remote.revision,state:m.state},key);closeSheet();applySynced(ack,snap,key)}catch(e){error(e.message)}finally{syncBusy=false;syncIndicator()}}
 async function acceptShared(){if(!syncConflict||!syncConflict.remote.state||syncBusy)return;if(auditQueue.length)return error('Há alterações ainda não sincronizadas. Exporte um backup e resolva os conflitos antes de substituir a base.');if(!confirm('Guardar uma cópia de segurança e substituir os dados locais pela versão compartilhada?'))return;const key=syncConfig.key;syncBusy=true;try{const latest=await apiSync('GET',null,key);if(key!==syncConfig.key||!latest.state)throw Error('Base compartilhada indisponível.');SyncCore.validate(latest.state);const old=clone(db);if(!storePrevious(old))throw Error('Falha ao guardar cópia local.');db=clone(latest.state);if(!oldPersist()){db=old;throw Error('Falha ao salvar.')}setBase(latest.state,latest.revision);syncConflict=null;syncState='synced';shift=db.shifts.find(s=>!s.inactive).id;closeSheet();render();toast('Dados compartilhados carregados')}catch(e){error(e.message)}finally{syncBusy=false;syncIndicator()}}
-window.addEventListener('online',()=>{syncIndicator();accessTick()});window.addEventListener('offline',syncIndicator);document.addEventListener('visibilitychange',()=>{if(!document.hidden)accessTick()});setInterval(()=>{if(!document.hidden)accessTick()},5000);syncIndicator();if(!isAuthorized())loginScreen();accessTick()
+window.addEventListener('online',()=>{syncIndicator();accessTick()});window.addEventListener('offline',syncIndicator);document.addEventListener('visibilitychange',()=>{if(!document.hidden)accessTick()});window.addEventListener('pageshow',()=>{if(isAuthorized())syncTick()});
+window.addEventListener('focus',()=>{if(isAuthorized())syncTick()});
+setInterval(()=>{if(!document.hidden&&isAuthorized())syncTick()},2000);
+setInterval(()=>{if(!document.hidden&&(!isAuthorized()||legacyMode))checkLoginMode()},10000);syncIndicator();if(!isAuthorized())loginScreen();accessTick()
 function importPlan(){
  planContext={date,shift};planRows=[];
  $('pdfFile').click();
