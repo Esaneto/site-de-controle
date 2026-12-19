@@ -304,7 +304,7 @@ function planningImportHarness({update=false,approve=true,backup=true,persisted=
  const next=(code='A2',regions='Campos')=>({include:true,code,newCode:code,originalCode:'',regions,modal:'Van',plate:'BBB0B00',wave:'2',vaga:'H5',cityText:'Campos',neighborhoodText:'Centro',clusters:[],notes:'Conferir na saída'});
  const rowSet=(rows||[next('A1'),next()]);
  const trace={confirms:[],backup:[],persist:0,errors:[],toast:[]};
- const ctx={structuredClone,db:{shifts:[{id:'pm'}],regions:[{id:'c',name:'Campos'}],routes:[structuredClone(base)]},planContext:{date:'2026-12-21',shift:'pm',parsed:{},updateExisting:update},planRows:rowSet,
+ const ctx={structuredClone,Board:{imported(){}},db:{shifts:[{id:'pm'}],regions:[{id:'c',name:'Campos'}],routes:[structuredClone(base)]},planContext:{date:'2026-12-21',shift:'pm',parsed:{},updateExisting:update},planRows:rowSet,
   SyncCore:{equal:(a,b)=>JSON.stringify(a)===JSON.stringify(b),validate:()=>{}},norm:x=>String(x||'').toLowerCase(),clone:structuredClone,planPdfAssessment:()=>({complete:true}),hasScaleDrivers:()=>false,pullPlan:()=>{},terminal:s=>['done','rts','cancelled'].includes(s),uid:()=> 'new',sh:()=>({name:'PM'}),reg:()=> 'Campos',now:()=> 'now',event:(r,kind,detail)=>r.events.push({kind,detail}),shortDate:()=> '21/12/2026',confirm:s=>{trace.confirms.push(s);return approve},storePrevious:o=>{trace.backup.push(structuredClone(o));return backup},persist:()=>{trace.persist++;return persisted},closeSheet:()=>{},render:()=>{},error:s=>trace.errors.push(s),toast:s=>trace.toast.push(s)};
  vm.createContext(ctx);
  vm.runInContext(v2.slice(v2.indexOf('function existingPlanningRoute('),v2.indexOf('function confirmScaleImport(')),ctx);

@@ -239,6 +239,16 @@ function parseDecargoPages(pages,regions){
   const oa=anchors(true),ob=anchors(false),official=oa.length>ob.length||(oa.length===ob.length&&/roteiriza/i.test(plain)),rows=official?oa:ob;
   if(!rows.length){pageCounts.push(0);warnings.push('Página '+(pi+1)+': não foram reconhecidas as colunas de rota.');continue}
   pageCounts.push(rows.length);
+  // PDF.js sometimes places the last spaced glyphs of a city over the
+  // neighborhood column. Keep them with their original text run.
+  if(!official)for(let j=1;j<items.length;j++){
+   const prev=items[j-1],x=items[j];
+   if(x.x>=.215&&x.x<.255&&prev.x>=.12&&prev.x<.215&&Math.abs(prev.y-x.y)<.7&&
+      /^(?:\p{L}\s*){1,3}$/u.test(x.str)&&/\b\w \w\b/.test(prev.str)&&
+      items.some(y=>y!==x&&y.x>=.215&&y.x<.359&&y.str.length>4&&Math.abs(y.y-x.y)<5)){
+    x.x=.2149;
+   }
+  }
   // A printed PDF can continue the final route of page N on page N+1.
   // Preserve its remaining city, neighborhood and modal text above the next route.
   if(pi>0&&result.length&&result[result.length-1].page===pi&&rows.length&&!official){
@@ -258,6 +268,25 @@ function parseDecargoPages(pages,regions){
   if(items.some(x=>x.y>rows[0].y&&plateBand(x)&&plateHeader(x)))plateLayouts.add(layout);
   const explicitPlate=plateLayouts.has(layout);
   layouts.add(layout);
+  // Wrapped neighborhood and bulky descriptions can cross the midpoint
+  // between consecutive route codes. Associate the paragraph as a whole.
+  function paragraphs(lo,hi){
+   const out=rows.map(()=>[]),groups=[];
+   if(official||!rows.length)return out;
+   const spans=items.filter(x=>x.x>=lo&&x.x<hi&&x.y<=rows[0].y+14&&x.y>=rows.at(-1).y-42)
+    .sort((a,b)=>Math.abs(a.y-b.y)<.8?a.x-b.x:b.y-a.y);
+   for(const x of spans){
+    if(!groups.length||groups.at(-1).at(-1).y-x.y>11)groups.push([]);
+    groups.at(-1).push(x);
+   }
+   for(const g of groups){
+    const mid=(g[0].y+g.at(-1).y)/2;
+    const i=rows.reduce((best,r,i)=>Math.abs(r.y-mid)<Math.abs(rows[best].y-mid)?i:best,0);
+    if(Math.abs(rows[i].y-mid)<=Math.max(14,(g[0].y-g.at(-1).y)/2+16))out[i].push(...g.map(x=>x.str));
+   }
+   return out;
+  }
+  const neighborhoods=paragraphs(.215,.359),bulk=paragraphs(.85,1);
   const cb=official?[.215,.284]:[.533,.568],mb=official?[.285,.391]:[.359,.440];
   for(let i=0;i<rows.length;i++){
    const r=rows[i],above=i?(rows[i-1].y+r.y)/2:r.y+14,below=i+1<rows.length?(r.y+rows[i+1].y)/2:r.y-14;
@@ -270,7 +299,7 @@ function parseDecargoPages(pages,regions){
    if(!regionIds.length||numbers.some(n=>!known.has('g'+n)))warnings.push(r.code+': cluster não reconhecido.');
    if(!modal)warnings.push(r.code+': veículo indicado não reconhecido.');
    const cityText=official?'':clean(items.filter(x=>x.x>=.12&&x.x<.215&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')).replace(/[\u0000-\u001f]/g,'');
-   const neighborhoodText=official?'':clean(items.filter(x=>x.x>=.215&&x.x<.359&&inBand(x)).sort(sorted).map(x=>x.str).join(' '));
+   const neighborhoodText=clean(neighborhoods[i].join(' '));
    // Plate occupies a separate column. Wrapped SDD plates must be joined before matching driver records.
    const plateRaw=official&&!explicitPlate?'':items.filter(x=>plateBand(x)&&!plateHeader(x)&&inBand(x)&&Math.abs(x.y-r.y)<=14).sort((a,b)=>b.y-a.y||a.x-b.x).map(x=>x.str).join('').replace(/\s+/g,'').toUpperCase().replace(/^SDD[-\s]*/,'');
    const plate=/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plateRaw)?plateRaw:'';
@@ -284,7 +313,12 @@ function parseDecargoPages(pages,regions){
     if(cells.length===1&&/^\d{1,4}$/.test(cells[0].str))return Number(cells[0].str);
    };
    const stops=count(.628,.668,/^PARAD/),commercial=count(.568,.6,/^COM$/);
-   result.push({...r,stops,commercial,regionIds,modal,driverName,plate,externalDriverId:externalId,cityText,neighborhoodText,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
+   const header=(lo,hi,label)=>!official&&items.some(x=>x.y>rows[0].y&&x.x>=lo&&x.x<hi&&label.test(compact(x.str)));
+   const textCell=(lo,hi,label)=>header(lo,hi,label)?clean(items.filter(x=>x.x>=lo&&x.x<hi&&inBand(x)).sort(sorted).map(x=>x.str).join(' ')):'';
+   const routeType=textCell(.44,.50,/^TIPO/),volumeM3=textCell(.5,.533,/^M[³3]/);
+   const bulkyText=header(.85,1,/^BULK/)?clean(bulk[i].join(' ')):'';
+   const residential=count(.6,.628,/^RES$/),packages=count(.668,.699,/^PKGS$/);
+   result.push({...r,routeType,volumeM3,bulkyText,residential,packages,stops,commercial,regionIds,modal,driverName,plate,externalDriverId:externalId,cityText,neighborhoodText,source:r.sourceCycle+'_'+r.originalCode+' | '+r.code+'_'+r.sourceCycle+' | '+cl+' | '+modal,clusters:numbers,page:pi+1});
   }
   const originalCount=lines.filter(l=>oldRx.test(compact(cell(l,official?.045:.008,official?.114:.065)))).length;if(originalCount>rows.length)warnings.push('Página '+(pi+1)+': '+(originalCount-rows.length)+' rotas sem correspondência.');
  }
@@ -341,9 +375,10 @@ function comparePlanReaders(primary,secondary){
    }
   }
   if((!row.regionIds||!row.regionIds.length)&&same.regionIds?.length)row.regionIds=[...same.regionIds];
-  for(const k of ['stops','commercial']){
+  for(const k of ['routeType','volumeM3','bulkyText'])if(!row[k]&&same[k])row[k]=same[k];
+  for(const k of ['stops','commercial','residential','packages']){
    if(row[k]==null)row[k]=same[k];
-   else if(same[k]!=null&&same[k]!==row[k]){delete row[k];warn('Rota '+row.code+': confira paradas e comerciais.')}
+   else if(same[k]!=null&&same[k]!==row[k]){delete row[k];warn('Rota '+row.code+': confira as quantidades do PDF.')}
   }
   if((!row.clusters||!row.clusters.length)&&same.clusters?.length)row.clusters=[...same.clusters];
  }

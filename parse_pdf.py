@@ -70,6 +70,23 @@ def parse(data):
                         if field=='modal' and more.lower() in ('modal','veículo'): continue
                         rows[-1][field]=clean((rows[-1].get(field,'')+' '+more).strip())
 
+            # Keep a wrapped paragraph together, even if its last line is
+            # closer to the next route anchor. A repeated header starts a page.
+            def paragraph_column(lo,hi):
+                by_row=[[] for _ in pairs]
+                if official or not pairs: return by_row
+                groups=[]
+                for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])):
+                    if not lo<=x<hi or sy<pairs[0][0]-14 or sy>pairs[-1][0]+42: continue
+                    if not groups or sy-groups[-1][-1][0]>11: groups.append([])
+                    groups[-1].append((sy,t))
+                for g in groups:
+                    mid=(g[0][0]+g[-1][0])/2
+                    owner=min(range(len(pairs)),key=lambda i:abs(pairs[i][0]-mid))
+                    if abs(mid-pairs[owner][0])<=max(14,(g[-1][0]-g[0][0])/2+16): by_row[owner].extend(t for _,t in g)
+                return by_row
+            neighborhoods_by_row=paragraph_column(.215,.359)
+            bulk_by_row=paragraph_column(.85,1)
             for i,(y,o,n) in enumerate(pairs):
                 top=(pairs[i-1][0]+y)/2 if i else y-14
                 bottom=(pairs[i+1][0]+y)/2 if i+1<len(pairs) else y+14
@@ -94,12 +111,20 @@ def parse(data):
                 if re.fullmatch(r'[-—]+|não informado|sem motorista',driver,re.I): driver=''
                 city = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .12<=x<.215 and top<=sy<bottom))
                 city = re.sub(r'[\x00-\x1f]', '', city)
-                neighborhoods = '' if official else clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if .215<=x<.359 and top<=sy<bottom))
+                neighborhoods=clean(' '.join(neighborhoods_by_row[i]))
+                def header(lo,hi,pattern):
+                    return not official and any(sy<pairs[0][0] and lo<=x<hi and re.match(pattern,compact(t)) for x,sy,t in spans)
+                def text_cell(lo,hi,pattern):
+                    if not header(lo,hi,pattern): return ''
+                    return clean(' '.join(t for x,sy,t in sorted(spans,key=lambda v:(v[1],v[0])) if lo<=x<hi and top<=sy<bottom))
+                kind=text_cell(.44,.5,'^TIPO')
+                volume=text_cell(.5,.533,'^M[³3]')
+                bulky=clean(' '.join(bulk_by_row[i])) if header(.85,1,'^BULK') else ''
                 def count(lo,hi,label):
                     if official or not any(sy<pairs[0][0] and lo<=x<hi and re.match(label,compact(t)) for x,sy,t in spans): return None
                     values=[t for x,sy,t in spans if lo<=x<hi and top<=sy<bottom and abs(sy-y)<=5]
                     if len(values)==1 and re.fullmatch(r'\d{1,4}',values[0]): return int(values[0])
-                rows.append(dict(stops=count(.628,.668,'^PARAD'),commercial=count(.568,.600,'^COM$'),cityText=city,neighborhoodText=neighborhoods,driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1,plate=plate,externalDriverId=external_id))
+                rows.append(dict(routeType=kind,volumeM3=volume,bulkyText=bulky,residential=count(.600,.628,'^RES$'),packages=count(.668,.699,'^PKGS$'),stops=count(.628,.668,'^PARAD'),commercial=count(.568,.600,'^COM$'),cityText=city,neighborhoodText=neighborhoods,driverName=driver,code=code,originalCode=orig,sourceCycle=cyc,regionIds=[f'g{v}' for v in nums if 1<=v<=18],modal=modal,source=f'{cyc}_{orig} | {code}_{cyc} | {cl} | {modal}',clusters=nums,page=page.number+1,plate=plate,externalDriverId=external_id))
     if expected and expected != len(rows): warnings.append(f'O PDF informa {expected} rotas, mas foram reconhecidas {len(rows)}. Confira as páginas.')
     result_meta=dict(expectedCount=expected or len(rows),pageCount=len(pages),pageCounts=page_counts)
     if not rows: return dict(rows=[],pages=pages,date=date,warnings=warnings,**result_meta)

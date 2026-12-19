@@ -274,7 +274,7 @@ async function readPlanPDF(f){
 }
 function loadParsedPlan(preserveOpen=true){
  const p=planContext.parsed,cycle=String(sh(planContext.shift)?.name||planContext.shift).toUpperCase().replace(/^(AM|PM|SD)$/,(m)=>m+'1');
- planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:x.code||x.originalCode,originalCode:x.originalCode||'',newCode:x.code||x.originalCode,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',wave:x.wave||'',vaga:x.vaga||'',plate:x.plate||'',externalDriverId:x.externalDriverId||'',page:x.page||0,notes:x.notes||'',stops:x.stops,commercial:x.commercial,clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
+ planRows=p.rows.filter(x=>x.sourceCycle===cycle).map(x=>({code:x.code||x.originalCode,originalCode:x.originalCode||'',newCode:x.code||x.originalCode,regions:x.unknownRegions?.length?x.regionText:x.regionIds.map(reg).filter(Boolean).join(' / '),modal:x.modal,source:x.source,driverName:x.driverName||'',driverId:x.driverName?SyncCore.matchScaleDriver(x.driverName,db.drivers)||'':'',documentStatus:x.documentStatus||'',cityText:x.cityText||'',neighborhoodText:x.neighborhoodText||'',wave:x.wave||'',vaga:x.vaga||'',plate:x.plate||'',externalDriverId:x.externalDriverId||'',page:x.page||0,notes:x.notes||'',...pdfDetails(x),stops:x.stops,commercial:x.commercial,clusters:x.clusters||[],regionText:x.regionText||'',unknownRegions:x.unknownRegions||[],include:true}));
  if(hasScaleDrivers())prepareScaleMatches();
  renderPlan(preserveOpen);
 }
@@ -321,7 +321,7 @@ function planHeader(assessment,overlaps){
  const scale=hasScaleDrivers();
  const terminalStatus=['done','rts'].includes(planContext.importStatus);
  const pageDetails=assessment.pageCount?'<p class="muted">'+planCount(assessment.pageCount,'página','páginas')+' · '+planCount(p.rows.length,'rota lida','rotas lidas')+(assessment.expected?' / '+assessment.expected+' esperadas':'')+'</p>'+(assessment.pageCounts.length>1?'<p class="muted">Por página: '+assessment.pageCounts.map((n,i)=>(i+1)+': '+n).join(' · ')+'</p>':''):'';
- const updateControl=overlaps?'<label class="choice plan-option"><input type="checkbox" '+(planContext.updateExisting?'checked':'')+' onchange="planContext.updateExisting=this.checked"> Atualizar dados de rotas existentes não encerradas</label><p class="muted">Quando marcado, atualiza ondas, vagas, placa planejada e destinos informados.</p>':'';
+ const updateControl=overlaps?'<label class="choice plan-option"><input type="checkbox" '+(planContext.updateExisting?'checked':'')+' onchange="planContext.updateExisting=this.checked"> Atualizar dados de rotas existentes não encerradas</label><p class="muted">Atualiza bairros, quantidades, tipo, ondas, vagas, placa planejada e destinos do PDF. Mantém os motoristas e status.</p>':'';
  return '<div class="plan-context"><div><label for="planDate">Data</label><input id="planDate" type="date" value="'+esc(planContext.date)+'" onchange="changePlanDate(this.value)"></div>'+(changeCycle?'<div><label for="planCycle">Ciclo</label><select id="planCycle" onchange="switchPlanCycle(this.value)">'+options+'</select></div>':'<div class="plan-cycle"><span>Ciclo</span><strong>'+esc(sh(planContext.shift)?.name||'—')+'</strong></div>')+'</div>'+
  (scale?'<label for="planImportStatus">Status da escala</label><select id="planImportStatus" onchange="changeImportStatus(this.value)">'+[['to_assign','Atribuir (reservar motoristas)'],['assigned','Atribuído'],['done','Finalizou rota'],['rts','RTS'],['vacant','Importar sem motoristas']].map(([v,n])=>'<option value="'+v+'" '+(planContext.importStatus===v?'selected':'')+'>'+n+'</option>').join('')+'</select>':'')+
  (terminalStatus?'<p class="notice warning">Use este status só para viagens encerradas. Sem horário, será registrada apenas a data.</p><label for="planCompletionTime">Horário de encerramento (opcional)</label><input id="planCompletionTime" type="time" value="'+esc(planContext.completionTime||'')+'" onchange="planContext.completionTime=this.value">':'')+
@@ -404,7 +404,7 @@ function renderPlan(preserveOpen=true){
   const d=scale&&planContext.importStatus!=='vacant'?driver(r.driverId):null;
   const driverName=scale&&planContext.importStatus!=='vacant'?d?.name||r.driverName:'';
   const matches=r.plate?planPlateMatches(r.plate):[];
-  const meta=[r.modal,r.plate,r.page?'p. '+r.page:''].filter(Boolean);
+  const meta=[r.modal,r.routeType,r.stops!=null?r.stops+' paradas':'',r.plate,r.page?'p. '+r.page:''].filter(Boolean);
   const extra=[r.originalCode&&norm(r.originalCode)!==norm(r.code)?'Rota antiga: '+r.originalCode:'',
    matches.length?'Placa no cadastro: '+matches.map(d=>[d.name,mod(d.modal)].filter(Boolean).join(' · ')).join(' / '):''].filter(Boolean);
   return '<details class="plan-route'+(r.include?'':' plan-excluded')+'" id="planRow'+i+'" data-plan-index="'+i+'" '+(openRows.has(String(i))?'open':'')+'><summary><div class="plan-route-title"><b>'+esc(r.code||'Sem código')+'</b><span>'+esc(r.regions||'Sem destino')+'</span>'+(n?'<small class="plan-route-alert" aria-label="'+planCount(n,'ponto a conferir','pontos a conferir')+'" title="'+planCount(n,'ponto a conferir','pontos a conferir')+'">! '+n+'</small>':'')+'</div>'+(driverName?'<small class="plan-route-driver">'+esc(driverName)+'</small>':'')+'</summary><div class="plan-route-body">'+
@@ -423,8 +423,15 @@ function existingPlanningRoute(route,ctx=planContext){
  const code=norm(route.code||''),newCode=norm(route.newCode||'');
  return db.routes.find(x=>x.date===ctx.date&&x.shiftId===ctx.shift&&x.status!=='cancelled'&&(code&&norm(x.code)===code||newCode&&norm(x.planNewCode)===newCode));
 }
+function pdfDetails(row){
+ const details={};
+ for(const k of ['routeType','volumeM3','bulkyText','residential','packages']){
+  if(row[k]!=null&&row[k]!=='')details[k]=row[k];
+ }
+ return details;
+}
 function refreshPlanningFields(existing,row){
- const changes={};
+ const changes=pdfDetails(row);
  if(row.stops!=null)changes.stops=row.stops;
  if(row.commercial!=null)changes.commercial=row.commercial;
  if(row.cityText)changes.planCity=row.cityText;
@@ -470,8 +477,8 @@ function confirmPlan(){
     if(!g)throw Error(code+': região não cadastrada: '+name);
     if(!regionIds.includes(g.id))regionIds.push(g.id);
    }
-   if(!regionIds.length)throw Error(code+': informe as cidades/regiões.');
-   const route={id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:r.vaga||'',wave:/^\d+$/.test(String(r.wave))?Number(r.wave):0,planPlate:r.plate||'',planNotes:r.notes||'',regionIds,regionNames:regionIds.map(reg),planCity:r.cityText||'',planNeighborhoods:r.neighborhoodText||'',stops:r.stops??null,commercial:r.commercial??null,planClusters:r.clusters||[],planModal:r.modal.trim(),planOriginalCode:r.originalCode||'',planNewCode:r.newCode||'',notes:'',driverId:'',driverName:'',driverNick:'',plate:'',modalName:'',status:'vacant',late:false,createdAt:now(),events:[]};
+   if(!regionIds.length&&!/^(h[ií]brida|sac)$/i.test(r.routeType||''))throw Error(code+': informe as cidades/regiões.');
+   const route={id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:r.vaga||'',wave:/^\d+$/.test(String(r.wave))?Number(r.wave):0,planPlate:r.plate||'',planNotes:r.notes||'',regionIds,regionNames:regionIds.map(reg),planCity:r.cityText||'',planNeighborhoods:r.neighborhoodText||'',...pdfDetails(r),stops:r.stops??null,commercial:r.commercial??null,planClusters:r.clusters||[],planModal:r.modal.trim(),planOriginalCode:r.originalCode||'',planNewCode:r.newCode||'',notes:'',driverId:'',driverName:'',driverNick:'',plate:'',modalName:'',status:'vacant',late:false,createdAt:now(),events:[]};
    event(route,'importação planejamento','vacant');
    created.push(route);
   }
@@ -484,7 +491,7 @@ function confirmPlan(){
   if(!storePrevious(old))throw Error('Não foi possível guardar a cópia de segurança.');
   db=next;
   if(!persist())throw Error('Falha ao salvar as rotas.');
-  closeSheet();date=ctx.date;shift=ctx.shift;filter='all';search='';render();toast('Planejamento importado: '+summary);
+  closeSheet();date=ctx.date;shift=ctx.shift;filter='all';search='';Board.imported(shift,created.length);render();toast('Planejamento importado: '+summary);
  }catch(e){db=old;error(e.message);}
 }
 function confirmScaleImport(){
@@ -519,7 +526,7 @@ function confirmScaleImport(){
    }
    if(d&&!historical&&!eligible(d,ctx.date,existing?.id)){issues.push(code+': '+(restriction(d,ctx.date,existing?.id)||'Motorista indisponível')+'; sem atribuição.');d=null;rowStatus='vacant';}if(existing?.driverId&&!d){skipped++;continue}if(d)used.add(d.id);
    const route=existing||{id:uid(),date:ctx.date,shiftId:ctx.shift,shiftName:sh(ctx.shift).name,code,vaga:'',notes:'',late:false,createdAt:now(),events:[]};
-   if(!existing||!route.regionIds?.length){route.regionIds=mapped.regionIds;route.regionNames=mapped.regionIds.map(reg)}if(!route.planModal)route.planModal=r.modal.trim();if(!route.planRegionText)route.planRegionText=r.regionText||r.regions;if(r.cityText)route.planCity=r.cityText;if(r.neighborhoodText)route.planNeighborhoods=r.neighborhoodText;if(r.stops!=null)route.stops=r.stops;if(r.commercial!=null)route.commercial=r.commercial;if(r.clusters?.length)route.planClusters=r.clusters;if(r.wave&&/^\d+$/.test(String(r.wave)))route.wave=Number(r.wave);if(r.vaga)route.vaga=r.vaga;if(r.plate)route.planPlate=r.plate;if(r.notes)route.planNotes=r.notes;
+   if(!existing||!route.regionIds?.length){route.regionIds=mapped.regionIds;route.regionNames=mapped.regionIds.map(reg)}if(!route.planModal)route.planModal=r.modal.trim();if(!route.planRegionText)route.planRegionText=r.regionText||r.regions;if(r.cityText)route.planCity=r.cityText;if(r.neighborhoodText)route.planNeighborhoods=r.neighborhoodText;Object.assign(route,pdfDetails(r));if(r.stops!=null)route.stops=r.stops;if(r.commercial!=null)route.commercial=r.commercial;if(r.clusters?.length)route.planClusters=r.clusters;if(r.wave&&/^\d+$/.test(String(r.wave)))route.wave=Number(r.wave);if(r.vaga)route.vaga=r.vaga;if(r.plate)route.planPlate=r.plate;if(r.notes)route.planNotes=r.notes;
    Object.assign(route,{driverId:d?.id||'',driverName:d?.name||'',driverNick:d?.nick||'',plate:d?.plate||'',modalName:d?mod(d.modal):'',status:rowStatus});
    if(historical&&d){route.completedDate=ctx.date;route.completedAt=completedAt;route.completionTimeUnknown=!completedAt}
    event(route,'importação escala',r.driverName||'Sem motorista');event(route,'status',rowStatus);
