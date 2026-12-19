@@ -9,5 +9,7 @@ render()`);
 const html=fs.readFileSync('index.html','utf8');
 const sample=html.split('<body>')[0].replace(/<link rel="(manifest|apple-touch-icon)"[^>]*>/g,'')+
  `<body class="board-open"><header><strong>DECARGO · EXEMPLO</strong><button class="sync-pill">● Demonstração</button><button class="board-config">⚙</button></header><main>${el('main').innerHTML}</main><nav>${el('nav').innerHTML}</nav></body></html>`;
-fs.writeFileSync('public/exemplo.html',sample.replace(/ on\w+="[^"]*"/g,'').replace('<body class','<body inert class'));
-fs.copyFileSync('guia.html','public/guia.html');
+const preview=sample.replace(/ on\w+="[^"]*"/g,'').replace('<body class','<body inert class')
+ .replace(/<link rel="stylesheet" href="(ui-refresh|board)\.css">/g,(_,name)=>'<style>'+fs.readFileSync(name+'.css','utf8')+'</style>')
+ .replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+fs.writeFileSync('public/guia.html',fs.readFileSync('guia.html','utf8').replace('src="exemplo.html"',()=> 'srcdoc="'+preview+'"'));

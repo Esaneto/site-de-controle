@@ -15,9 +15,9 @@ const Board=(()=>{
  const city=r=>r.planCity||r.regionNames.join(' / ')||'';
  const waveKey=(id,w)=>'boardTime:'+date+':'+id+':'+w;
  const time=r=>r.wave?db.settings[waveKey(r.shiftId,r.wave)]||'':'';
- const delayed=r=>!!(r&&!terminal(r.status)&&(r.late||r.status==='late'||(r.driverId&&['assigned','to_assign'].includes(r.status)&&!r.boardMark&&time(r)&&Date.now()>Date.parse(date+'T'+time(r)+':00-03:00'))));
+ const delayed=r=>!!(r&&!terminal(r.status)&&(r.late||r.status==='late'||(r.driverId&&['assigned','to_assign'].includes(r.status)&&!marker(r)&&time(r)&&Date.now()>Date.parse(date+'T'+time(r)+':00-03:00'))));
  const labels={to_assign:'Escalado',assigned:'Atribuído',arrived:'Chegou',loading:'Carreg.',out:'Em rota',late:'Atrasou',done:'Finalizou',rts:'RTS',vacant:'Gap'};
- const marker=r=>r.boardMark?.status===r.status?r.boardMark.label:'';
+ const marker=r=>r.boardMark?.status===r.status&&r.events.findLast(e=>e.kind==='status'||e.kind==='marcador')?.kind==='marcador'?r.boardMark.label:'';
  const stages=r=>marker(r)||labels[r.status]||st(r.status).name;
  const btn=(text,action,cls='',title=text)=>`<button type="button" class="${cls}" title="${esc(title)}" aria-label="${esc(title)}" onclick="${action}">${esc(text)}</button>`;
  const toolbar=()=>`<div class="bd-bar"><div class="bd-date">${btn('‹','moveOperationDate(-1)','','Dia anterior')}${dateControl()}${btn('›','moveOperationDate(1)','','Dia seguinte')}</div>
@@ -38,7 +38,7 @@ const Board=(()=>{
  function line(x){
   const {d,r,partner,name,plate,gap,late,m,state}=x,id=arg(r?.id),did=arg(d?.id);
   const edit=`Board.edit(${id},${did})`,status=r&&!gap?`Board.status(${id})`:r?edit:`Board.person(${did})`;
-  const detail=[m,r?.wave?'O'+r.wave:'',r?.vaga?'V'+r.vaga:'',r?.planModal&&family(r.planModal)!==m?'↔':''].filter(Boolean).join(' · ');
+  const detail=[m,view.order==='stops'&&r?.stops!=null?r.stops+' par.':'',view.order==='commercial'&&r?.commercial!=null?r.commercial+' com.':'',r?.wave?'O'+r.wave:'',r?.vaga?'V'+r.vaga:'',r?.planModal&&family(r.planModal)!==m?'↔':''].filter(Boolean).join(' · ');
   const tip=r?[r.code,city(r),r.stops!=null?r.stops+' paradas':'',r.commercial!=null?r.commercial+' comerciais':''].filter(Boolean).join(' · '):'Adicionar rota para '+name;
   return `<div class="bd-line ${r?tint(r.shiftId):x.free?'':'unavailable'} ${gap?'gap':''}" data-driver="${esc(d?.id||'')}" ondragover="event.preventDefault()" ondrop="Board.drop(event,this.dataset.driver)">
    <button class="bd-code" onclick="${edit}" title="${esc(tip)}" aria-label="${esc(tip||'Editar rota')}" draggable="${!!r&&!terminal(r.status)}" ondragstart="Board.drag(event,${id})">${esc(r?.code||'+')}</button>
@@ -236,5 +236,5 @@ const Board=(()=>{
   if(id&&did&&route(id)&&route(id).driverId!==did)edit(id,did);
  }
  setInterval(()=>{if(!classic&&document.querySelector('.bd')&&!document.hidden&&!$('dialog').innerHTML&&!document.activeElement.closest('.bd')&&day().some(r=>time(r)))render()},30000);
- return {render:renderBoard,planning,get classic(){return classic},toggle,reset,clear(){reset();render()},set,search,filters,edit,submit:()=>document.querySelector('.bd-editor').save(),cities:()=>{$('bdCity').value=chosen().map(reg).join(' / ')},person:id=>driverMenu(id),status,mark,pass,more,cycle:v=>{view.scope='';setShift(v)},times,saveTimes,transfers,print,undo,drag(e,id){dragId=id;e.dataTransfer.setData('text/plain',id)},drop};
+ return {render:renderBoard,planning,get classic(){return classic},toggle,reset,clear(){view=fresh();render();scrollTo(0,0)},set,search,filters,edit,submit:()=>document.querySelector('.bd-editor').save(),cities:()=>{$('bdCity').value=chosen().map(reg).join(' / ')},person:id=>driverMenu(id),status,mark,pass,more,cycle:v=>{view.scope='';setShift(v)},times,saveTimes,transfers,print,undo,drag(e,id){dragId=id;e.dataTransfer.setData('text/plain',id)},drop};
 })();
